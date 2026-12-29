@@ -1,0 +1,64 @@
+description: >-
+  A year of dispatch in ten regions that do not trade: how the plants and the
+  batteries of each meet its load, hour by hour.
+version: 0
+
+dimensions:
+  snapshot: {dtype: datetime, ordered: true, description: "the hours of the year, or steps of several"}
+  bus: {dtype: str, description: "regions"}
+  tech: {dtype: str, description: "generating technologies"}
+
+parameters:
+  hours: {dims: [snapshot], description: "how many hours a snapshot stands for"}
+  load: {dims: [snapshot, bus], description: "demand to be met, in MW"}
+  avail: {dims: [snapshot, bus, tech], missing: 1, description: "capacity factor, between 0 and 1. A technology without one can always run"}
+  capacity: {dims: [bus, tech], description: "standing capacity, in MW"}
+  cost: {dims: [tech], description: "variable cost per MWh"}
+  power: {dims: [bus], description: "what a battery can charge or discharge, in MW"}
+  size: {dims: [bus], description: "what a battery can hold, in MWh"}
+
+variables:
+  p:
+    description: output of a technology in a region, in MW
+    dims: [snapshot, bus, tech]
+    bounds: {lower: 0}
+  charge:
+    description: what the battery of a region takes, in MW
+    dims: [snapshot, bus]
+    bounds: {lower: 0, upper: power}
+  discharge:
+    description: what the battery of a region gives back, in MW
+    dims: [snapshot, bus]
+    bounds: {lower: 0, upper: power}
+  level:
+    description: what is in the battery at the end of a snapshot, in MWh
+    dims: [snapshot, bus]
+    bounds: {lower: 0, upper: size}
+  shed:
+    description: load that is not met, in MW
+    dims: [snapshot, bus]
+    bounds: {lower: 0}
+
+expressions:
+  spend:
+    description: what running each technology costs across the year
+    expression: sum(sum(hours * cost * p, over=snapshot), over=bus)
+
+constraints:
+  limit:
+    description: output stays under what is available
+    dims: [snapshot, bus, tech]
+    expression: p <= capacity * avail
+  balance:
+    description: each region meets its load in every snapshot
+    dims: [snapshot, bus]
+    expression: sum(p, over=tech) + discharge - charge + shed == load
+  stored:
+    description: the battery keeps what it takes, less a tenth, and the year ends as it began
+    dims: [snapshot, bus]
+    expression: level == shift(level, along=snapshot, offset=1, edge='wrap') + hours * 0.9 * charge - hours * discharge
+
+objective:
+  sense: minimize
+  description: what output costs across the year, and 3000 for each MWh of load that is not met
+  expression: sum(spend) + sum(hours * 3000 * shed)

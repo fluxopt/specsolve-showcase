@@ -38,12 +38,15 @@ def test_an_entry_held_at_labels_is_the_rows_of_the_archive(solved):
 
 
 def test_what_is_put_together_is_added_up_before_a_mean_is_taken(solved):
-    """The mean day of a day's output, and not the mean hour."""
+    """The mean day of a day's output, and not the mean hour: of real days, so a typical one counts for all it stands for."""
     found = drawn(solved, show='p', mark='bar', x='year', color='generator', at={'scenario': 'base'},
                   over={'hour': 'sum', 'day': 'mean'})  # fmt: skip
     p = stored(solved[1], 'base', 'primal/p')
     days = p.group_by('year', 'generator', 'day').agg(pl.col('value').sum())
-    wanted = days.group_by('year', 'generator').agg(pl.col('value').mean())
+    weight = pl.read_parquet(solved[1] / find(solved[1], 'base').run / 'sources' / 'weight.parquet')
+    days = days.join(weight.select('day', weight='value'), on='day')
+    mean = (pl.col('value') * pl.col('weight')).sum() / pl.col('weight').sum()
+    wanted = days.group_by('year', 'generator').agg(mean.alias('value'))
     assert rows(found, 'year', 'generator') == pytest.approx(
         {tuple(row[:2]): row[2] for row in wanted.select('year', 'generator', 'value').iter_rows()}
     )

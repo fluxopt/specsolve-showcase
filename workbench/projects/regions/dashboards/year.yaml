@@ -1,0 +1,38 @@
+title: The year
+description: What runs, what it costs, and what the batteries do, in all ten regions.
+filters: {scenario: many}
+tiles:
+  - title: Output, the average of each week
+    show: p
+    mark: area
+    x: snapshot
+    color: tech
+    facet: scenario
+    every: {snapshot: week}
+    over: {bus: sum}
+  - title: Price, the average of each day
+    show: dual.balance
+    mark: line
+    x: snapshot
+    color: scenario
+    every: {snapshot: day}
+    over: {bus: mean}
+  - title: Batteries in the first week of June
+    show: level
+    mark: line
+    x: snapshot
+    color: scenario
+    range: {snapshot: [2030-06-01, 2030-06-07]}
+    over: {bus: sum}
+  - title: Energy by region
+    show: p
+    mark: bar
+    x: bus
+    color: tech
+    facet: scenario
+    over: {snapshot: sum}
+  - title: Fuel bill
+    show: spend
+    mark: bar
+    x: tech
+    color: scenario

@@ -17,6 +17,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import date
 from functools import cached_property
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
@@ -27,6 +28,7 @@ from mathspec.errors import MathSpecError
 from mathspec.spec import Spec
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StrictBool,
@@ -42,6 +44,10 @@ from pydantic import (
 PARSING = threading.Lock()
 
 type Value = StrictBool | StrictInt | StrictFloat | StrictStr
+#: A label of a dimension. YAML reads one such as 2030-06-01 as a date, and here it is the text again.
+type Label = Annotated[Value, BeforeValidator(lambda one: one.isoformat() if isinstance(one, date) else one)]
+#: A step of time that hours, or anything finer than the step, are put together to.
+type Period = Literal['hour', 'day', 'week', 'month', 'quarter', 'year']
 #: What a label may be drawn in, in the order a chart hands them out.
 type Color = Literal['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red']
 
@@ -97,7 +103,14 @@ class Settings(_File):
     ``sweep`` is a specsolve axis as plain data; without one, a run is a single
     solve. ``figures`` names a view with one row per scenario, the numbers the
     page puts beside each. ``colors`` gives labels of a dimension a colour of
-    their own, as ``{generator: {wind: blue}}``.
+    their own, as ``{generator: {wind: blue}}``. ``weights`` names the parameter
+    that says how many each label of a dimension stands for, as ``{day: weight}``
+    for typical days, and what is added up over it counts each that often.
+
+    ``units`` gives an entry the unit it is in, named as a tile's ``show`` names
+    it, and a dimension the unit that one of its labels counts, as
+    ``{p: MW, hour: h}``. It is text that nothing converts, and ``1`` for a count.
+    Of MW added up over hours it says MWh.
     """
 
     levers: dict[str, Lever] = {}
@@ -105,6 +118,12 @@ class Settings(_File):
     solver: Solver = Field(default_factory=Solver)
     figures: str | None = None
     colors: dict[str, dict[str, Color]] = {}
+    weights: dict[str, str] = {}
+    units: dict[str, Annotated[str, Field(coerce_numbers_to_str=True)]] = {}
+
+    def unit(self, table: str) -> str | None:
+        """The unit of an entry by its *table*, as ``primal.p``."""
+        return self.units.get(table if table.startswith('dual.') else table.partition('.')[2])
 
 
 class Tile(_File):
@@ -119,7 +138,10 @@ class Tile(_File):
     ``p`` or ``dual.balance``, they are its dimensions and ``scenario``, and its
     value is the number drawn, which the tile does not name. Every dimension is
     then on a channel, held at a label by ``at``, or put together by ``over``.
-    ``at`` with a list keeps those labels.
+    ``at`` with a list keeps those labels, and ``range`` all from the first to
+    the last it names. ``every`` cuts a long scale on a channel into steps, as
+    ``{snapshot: day}`` or ``{hour: 24}``, and draws the average of each, or
+    what ``over`` says of it.
     """
 
     title: str
@@ -130,8 +152,10 @@ class Tile(_File):
     y: str | None = None
     color: str | None = None
     facet: str | None = None
-    at: dict[str, Value | Annotated[list[Value], Field(min_length=1)]] = {}
-    over: dict[str, Literal['sum', 'mean']] = {}
+    at: dict[str, Label | Annotated[list[Label], Field(min_length=1)]] = {}
+    range: dict[str, Annotated[list[Label], Field(min_length=2, max_length=2)]] = {}
+    every: dict[str, Period | Annotated[StrictInt, Field(gt=1)]] = {}
+    over: dict[str, Literal['sum', 'mean', 'max', 'min']] = {}
     unit: str = ''
     description: str = ''
 
@@ -150,15 +174,24 @@ class Tile(_File):
     def _named(self) -> Self:
         if (self.view is None) == (self.show is None):
             raise ValueError("a tile names a view, or an entry of the spec as 'show', and not both")
-        if self.show is None and (self.at or self.over):
-            raise ValueError("'at' and 'over' go with 'show'. Narrow a view in its query")
+        if self.show is None and (self.at or self.over or self.range or self.every):
+            raise ValueError("'at', 'range', 'every' and 'over' go with 'show'. Narrow a view in its query")
         if self.show is not None and getattr(self, self._implied) is not None:
             raise ValueError(f"the value of '{self.show}' is drawn as {self._implied}, so leave {self._implied} out")
         needed = {'table': [], 'cells': ['x', 'y', 'color']}.get(self.mark, ['x', 'y'])
         if missing := [channel for channel in needed if getattr(self.drawn, channel) is None]:
             raise ValueError(f"a tile with mark '{self.mark}' names a column as {' and '.join(missing)}")
-        if twice := self.over.keys() & {self.x, self.y, self.color, self.facet}:
-            raise ValueError(f"'{min(twice)}' is on a channel, so it cannot be put together by 'over' as well")
+        channels = {self.x, self.y, self.color, self.facet}
+        if twice := (self.over.keys() & channels) - self.every.keys():
+            raise ValueError(
+                f"'{min(twice)}' is on a channel, so 'over' cannot put it together, unless 'every' cuts it into steps"
+            )
+        if off := self.every.keys() - channels:
+            raise ValueError(f"'every' cuts '{min(off)}' into steps to draw, so name it as x, y, color or facet")
+        if self.over.get('scenario') == 'sum':
+            raise ValueError('scenarios are alternatives, so they do not add up')
+        if both := self.range.keys() & self.at.keys():
+            raise ValueError(f"'at' and 'range' both say which labels of '{min(both)}' to keep. Name one of them")
         return self
 
 
@@ -187,7 +220,7 @@ class Case:
 
 
 class Project:
-    """A project folder, read when asked and never written to."""
+    """A project folder, read when it is asked."""
 
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root).resolve()

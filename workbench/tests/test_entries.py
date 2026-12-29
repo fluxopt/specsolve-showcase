@@ -46,9 +46,14 @@ def test_what_a_condition_a_bound_and_a_price_name_counts_as_used(dispatch, tmp_
     assert found['primal.p'].uses == ['source.size'], 'its upper bound'
     assert found['dual.least'].uses == ['primal.p', 'source.open', 'source.cost'], 'its condition too'
     assert found['expression.price'].uses == ['dual.balance']
-    assert dims['time'] == {'name': 'time', 'kind': 'time', 'swept': False, 'description': '', 'labels': []}, (
-        'nothing has run yet'
-    )
+    assert dims['time'] == {
+        'name': 'time',
+        'kind': 'time',
+        'swept': False,
+        'description': '',
+        'labels': [],
+        'stands': None,
+    }, 'nothing has run yet'
 
 
 def test_a_scenario_that_does_not_load_leaves_the_others(pathway, tmp_path: Path):
@@ -56,3 +61,41 @@ def test_a_scenario_that_does_not_load_leaves_the_others(pathway, tmp_path: Path
     run(project, 'base', runs=tmp_path / 'runs')
     found, _ = tree(project, tmp_path / 'runs')
     assert 'primal.p' in found
+
+
+def test_an_entry_is_put_together_as_its_maths_has_it(solved):
+    """What the model multiplies is a rate, what a year hands on is a stock, and where the maths is silent nobody guesses."""
+    found, dims = tree(*solved)
+    usual = {table: {dim: one.how for dim, one in entry.usual.items()} for table, entry in found.items()}
+    assert usual['primal.p'] == dict.fromkeys(['year', 'day', 'hour', 'generator'], 'sum')
+    assert usual['primal.total'] == {'year': 'mean', 'generator': 'sum'}, 'plants of two kinds add up, two years do not'
+    assert usual['source.load'] == dict.fromkeys(['year', 'day', 'hour'], 'sum'), 'it stands beside the output'
+    assert usual['source.avail'] == dict.fromkeys(['day', 'hour', 'generator'], 'mean'), 'the model multiplies it'
+    assert usual['dual.balance'] == dict.fromkeys(['year', 'day', 'hour'], 'mean')
+    assert found['primal.total'].usual['year'].why == 'a stock along year'
+    assert [found[table].unit for table in ('primal.p', 'dual.balance')] == ['MW', None], (
+        'project.yaml has no unit of the price'
+    )
+    assert {name: one['stands'] for name, one in dims.items() if one['stands']} == {'day': 'weight'}
+
+
+def test_a_product_of_two_inputs_says_nothing_of_either(dispatch, tmp_path: Path):
+    project = dispatch({'patches/more.yaml': """
+        parameters:
+          part: {dims: [time, unit]}
+        constraints:
+          least: {dims: [time, unit], expression: p <= size * part}
+        """, 'scenarios/base.yaml': 'patches: [more]'})  # fmt: skip
+    found, _ = tree(project, tmp_path / 'runs')
+    assert found['source.part'].usual == {}, 'either could be the amount, and the other the rate'
+
+
+def test_what_the_model_only_divides_by_is_a_rate(dispatch, tmp_path: Path):
+    project = dispatch({'patches/more.yaml': """
+        parameters:
+          share: {dims: [unit]}
+        expressions:
+          fuel: {expression: p / share}
+        """, 'scenarios/base.yaml': 'patches: [more]'})  # fmt: skip
+    found, _ = tree(project, tmp_path / 'runs')
+    assert found['source.share'].usual['unit'].how == 'mean', 'an efficiency does not add up'

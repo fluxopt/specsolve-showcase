@@ -17,7 +17,7 @@ from mathspec import program
 from mathspec.errors import MathSpecError
 from mathspec.spec import Spec
 
-from workbench import bindings, sql
+from workbench import bindings, nature, sql
 from workbench.dashboards import labelled
 from workbench.project import PARSING, Project, ProjectError
 from workbench.warehouse import Warehouse
@@ -46,6 +46,8 @@ class Entry:
         file: The binding that makes a parameter's rows.
         text: The text of that binding.
         scenarios: The scenarios whose spec has it, where that is not all of them.
+        usual: How it is put together over each dimension, and why, where its maths says so.
+        unit: What it is in, where project.yaml says so.
     """
 
     table: str
@@ -56,6 +58,8 @@ class Entry:
     file: str | None = None
     text: str | None = None
     scenarios: list[str] = field(default_factory=list)
+    usual: dict[str, nature.Usual] = field(default_factory=dict)
+    unit: str | None = None
 
 
 def read(project: Project, runs: Path) -> dict[str, Any]:
@@ -63,8 +67,9 @@ def read(project: Project, runs: Path) -> dict[str, Any]:
 
     Returns:
         ``entries``, those of the first scenario first, and ``dimensions``,
-        each with the ``kind`` of its labels, whether the sweep ``swept`` it
-        and, once something has run, its ``labels`` in order.
+        each with the ``kind`` of its labels, whether the sweep ``swept`` it,
+        the parameter that says how many each label ``stands`` for and, once
+        something has run, its ``labels`` in order.
 
     Raises:
         ProjectError: No scenario whose spec loads.
@@ -92,11 +97,20 @@ def read(project: Project, runs: Path) -> dict[str, Any]:
         for entry in found.values():
             if sliced in _stored(warehouse, entry.table):
                 entry.dims.insert(0, sliced)
+    natures = {scenario: nature.of(spec) for scenario, spec in specs.items()}
+    handed = nature.handed(project.settings.sweep)
+    for entry in found.values():
+        one = natures[(entry.scenarios or list(specs))[0]]
+        usual = {dim: one.usual(entry.table, dim, handed) for dim in entry.dims}
+        entry.usual = {dim: how for dim, how in usual.items() if how}
+        entry.unit = project.settings.unit(entry.table)
     declared = {name: one for spec in specs.values() for name, one in spec.dimensions.items()}
     dimensions = [
         *([_dimension(warehouse, sliced, 'number', 'what the sweep solves one after the other', swept=True)] if sliced else []),
         *(_dimension(warehouse, name, KINDS.get(one.dtype, 'text'), one.description or '') for name, one in declared.items()),
     ]  # fmt: skip
+    for one in dimensions:
+        one['stands'] = project.settings.weights.get(one['name'])
     return {'entries': list(found.values()), 'dimensions': dimensions}
 
 

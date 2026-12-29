@@ -1,0 +1,28 @@
+# The values a scenario may set. A binding reads one as $name.
+levers:
+  gas_price: {default: 60.0, description: "what gas costs per MWh"}
+  storage: {default: 1.0, description: "battery power and size, as a multiple of data/region.csv"}
+  step: {default: 1, choices: [1, 2, 3, 6], description: "how many hours one snapshot stands for"}
+
+# A snapshot stands for this many hours. What is added up over time counts each that often.
+weights: {snapshot: hours}
+
+# What each quantity is in. Nothing is converted, but MW added up over hours are MWh, and a chart says so.
+units:
+  hours: h
+  load: MW
+  capacity: MW
+  power: MW
+  size: MWh
+  cost: EUR/MWh
+  p: MW
+  charge: MW
+  discharge: MW
+  level: MWh
+  shed: MW
+  spend: EUR
+  dual.balance: EUR/MWh
+
+# The view the page puts beside each scenario: a row per scenario, the first number shown first.
+figures: headline
+colors: {tech: {solar: yellow, wind: blue, hydro: teal, gas: orange}}

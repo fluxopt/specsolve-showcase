@@ -1,0 +1,11 @@
+position,bus,scale,wind_phase,battery_mw,battery_mwh
+1,Alster,0.63,0.7,14,56
+2,Bode,0.76,1.4,18,72
+3,Dahme,0.89,2.1,22,88
+4,Eider,1.02,2.8,26,104
+5,Fulda,1.15,3.5,30,120
+6,Havel,1.28,4.2,34,136
+7,Isar,1.41,4.9,38,152
+8,Lahn,1.54,5.6,42,168
+9,Neckar,1.67,6.3,46,184
+10,Oker,1.80,7.0,50,200

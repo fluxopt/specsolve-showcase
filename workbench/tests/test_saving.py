@@ -86,6 +86,36 @@ def test_a_key_a_tile_no_longer_needs_goes(mine):
     assert Project(mine).dashboards['mine'].tiles[1] == Tile(title='Emissions', show='emissions')
 
 
+DATED = Tile(title='2030-06-01', show='load', mark='line', x='snapshot', every={'snapshot': 'day'}, over={'snapshot': 'max'},
+             range={'snapshot': ['2030-06-01', '2030-06-30T12:00:00']}, at={'bus': '2030-99-99'})  # fmt: skip
+
+
+def test_a_date_is_written_without_quotes(mine):
+    save(mine, [*kept(mine), saving.Placed(tile=DATED)])
+    assert changed(mine) == [
+        "+   - title: '2030-06-01'",
+        '+     show: load',
+        '+     mark: line',
+        '+     x: snapshot',
+        "+     at: {bus: '2030-99-99'}",
+        '+     range: {snapshot: [2030-06-01, 2030-06-30 12:00:00]}',
+        '+     every: {snapshot: day}',
+        '+     over: {snapshot: max}',
+    ], 'the keys come in the order of the fields, and what is no date of a dimension stays text'
+    assert kept(mine)[-1].tile == DATED, 'the file is read back as what was saved'
+
+
+@pytest.mark.parametrize(
+    'dates', ['[2030-06-01, 2030-06-30]', '[\'2030-06-01\', "2030-06-30"]'], ids=['plain', 'quoted']
+)
+def test_a_date_stays_as_it_was_written(mine, dates: str):
+    file = mine / 'dashboards' / 'mine.yaml'
+    before = f'{BOARD}    range: {{snapshot: {dates}}}\n'
+    file.write_text(before)
+    save(mine, kept(mine))
+    assert file.read_text() == before
+
+
 def test_a_new_board_is_a_new_file(mine):
     save(mine, [saving.Placed(tile=NEW)], name='winter', title='Winter', digest=None, filters={'scenario': 'many'})
     found = Project(mine).dashboards['winter']

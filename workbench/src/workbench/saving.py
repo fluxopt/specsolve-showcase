@@ -12,6 +12,7 @@ import io
 import os
 import re
 import threading
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -150,7 +151,7 @@ def _set(node: CommentedMap, key: str, value: Any, after: str | None = None) -> 
         node.pop(key, None)
     elif key not in node:
         node.insert(list(node).index(after) + 1 if after in node else len(node), key, value)
-    elif node[key] != value:
+    elif _text(node[key]) != _text(value):
         node[key] = value
 
 
@@ -172,7 +173,31 @@ def _changed(node: CommentedMap, tile: Tile) -> CommentedMap:
 
 def _said(tile: Tile) -> dict[str, Any]:
     """What a file has to say of *tile*: every key but those at their default."""
-    return tile.model_dump(exclude_defaults=True)
+    said = tile.model_dump(exclude_defaults=True)
+    return said | {key: _dated(said[key]) for key in ('at', 'range') if key in said}
+
+
+def _dated(value: Any) -> Any:
+    """*value* with each label that is a date or a time as one, which YAML writes without quotes."""
+    if isinstance(value, dict):
+        return {dim: _dated(one) for dim, one in value.items()}
+    if isinstance(value, list):
+        return [_dated(one) for one in value]
+    if not isinstance(value, str) or not re.match(r'\d{4}-\d\d-\d\d', value):
+        return value
+    try:
+        return date.fromisoformat(value) if len(value) == 10 else datetime.fromisoformat(value)
+    except ValueError:
+        return value
+
+
+def _text(value: Any) -> Any:
+    """*value* with each date as its text, which is the same label whether a file has it in quotes or not."""
+    if isinstance(value, dict):
+        return {key: _text(one) for key, one in value.items()}
+    if isinstance(value, list):
+        return [_text(one) for one in value]
+    return value.isoformat() if isinstance(value, date) else value
 
 
 def _flow(value: Any) -> Any:

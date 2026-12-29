@@ -8,12 +8,13 @@ in any of them.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import polars as pl
 
-from workbench import sql
+from workbench import aggregate, sql
 from workbench.project import Dashboard, Project, ProjectError, Tile
 from workbench.warehouse import SEARCHED, SECONDS, Warehouse
 
@@ -81,7 +82,7 @@ def _mismatch(tile: Tile, schema: Mapping[str, pl.DataType]) -> str | None:
 
 
 def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str]) -> str | None:
-    """The first dimension of an entry that *tile* says nothing about, or that it names and the entry does not have.
+    """What *tile* says of a dimension that the entry does not have or that is of another kind, or the first it leaves open.
 
     Adding a dimension up unasked draws a number nobody meant, so it is refused.
 
@@ -93,9 +94,11 @@ def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str]) ->
     if tile.show is None:
         return None
     dims = [column for column in schema if column != 'value']
-    for key, named in (('at', tile.at), ('over', tile.over)):
+    for key, named in (('at', tile.at), ('range', tile.range), ('every', tile.every), ('over', tile.over)):
         if wrong := [column for column in named if column not in dims]:
             return f"{key}: {tile.show} has no dimension '{wrong[0]}'. It has: {', '.join(dims)}"
+    if wrong := _misjudged(tile, schema):
+        return wrong
     held = held | {column for column, kept in tile.at.items() if len(_listed(kept)) == 1}
     shown = {tile.x, tile.y, tile.color, tile.facet} | tile.over.keys()
     if loose := [column for column in dims if column not in shown | held]:
@@ -104,6 +107,35 @@ def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str]) ->
             "Draw it as x, color or facet, hold it at one label with 'at', or add it up with 'over'"
         )
     return None
+
+
+def _misjudged(tile: Tile, schema: Mapping[str, pl.DataType]) -> str | None:
+    """A range or a step that the labels of its dimension are of no kind for."""
+    for column in [*tile.range, *tile.every]:
+        if not (schema[column].is_numeric() or schema[column].is_temporal()):
+            key = 'range' if column in tile.range else 'every'
+            return f"{key}: the labels of '{column}' are names, in no order of size. Keep some of them with 'at'"
+    for column, every in tile.every.items():
+        if schema[column].is_numeric() and isinstance(every, str):
+            return f"every: '{column}' is a number and no time. Say how many go together, as {{{column}: 24}}"
+        if schema[column].is_temporal() and not isinstance(every, str):
+            return f"every: '{column}' is a time. Say which step of it, as {{{column}: day}}"
+    for column, ends in tile.range.items():
+        kind = 'a number' if schema[column].is_numeric() else 'a date, as 2030-06-01'
+        if wrong := [end for end in ends if not (_is_time if schema[column].is_temporal() else _is_number)(end)]:
+            return f"range: '{wrong[0]}' is not {kind}, which the labels of '{column}' are"
+    return None
+
+
+def _is_number(label: Any) -> bool:
+    return isinstance(label, int | float) and not isinstance(label, bool)
+
+
+def _is_time(label: Any) -> bool:
+    try:
+        return bool(datetime.fromisoformat(label))
+    except (TypeError, ValueError):
+        return False
 
 
 def _listed(kept: Any) -> list[Any]:
@@ -131,7 +163,9 @@ def read(project: Project, name: str, chosen: Mapping[str, Sequence[str]], *, ru
         ``filters`` with the labels there are and the ones that were kept,
         ``labels`` with every label of each column that is no measure, in the
         order a chart lays them out and colours them, and ``tiles``, each with
-        its ``rows`` or the ``problem`` that kept it from having any.
+        its ``rows`` or the ``problem`` that kept it from having any. A tile of
+        an entry also has what was ``said`` of how its numbers were put
+        together, and what there is to ``mind`` in them.
 
     Raises:
         ProjectError: No dashboard by that name, or no run to read.
@@ -156,7 +190,7 @@ class _Page:
 
     def __init__(self, warehouse: Warehouse, dashboard: Dashboard) -> None:
         self.warehouse, self.dashboard = warehouse, dashboard
-        self.schemas = {_source(tile): self._schema(tile) for tile in dashboard.tiles}
+        self.schemas = {_named(tile): self._schema(tile) for tile in dashboard.tiles}
         self.drawn = self._drawn()
         self.present = {column: self._present(column) for column in {**dashboard.filters, **self.drawn}}
         self.labels = {column: labelled(warehouse, column, present) for column, present in self.present.items()}
@@ -168,24 +202,42 @@ class _Page:
     def _schema(self, tile: Tile) -> pl.Schema | str:
         """The columns *tile* may name, or why there are none."""
         try:
-            return self.warehouse.query(f'from {_source(tile)}', limit=0).schema
-        except ProjectError as error:
             if tile.show is None:
-                return str(error)
-            return f"No run has '{tile.show}' yet. Solve a scenario whose spec declares it"
+                return self.warehouse.query(f'from {sql.name(tile.view)}', limit=0).schema
+            stored = self.warehouse.columns(self.warehouse.named(tile.show))
+            return pl.Schema(
+                {'scenario': pl.String, **{name: dtype for name, dtype in stored.items() if name != 'run'}}
+            )
+        except ProjectError as error:
+            return str(error)
 
     def _present(self, column: str) -> list[Any]:
-        """Every label of *column* that a tile has, whatever a filter keeps, sorted."""
-        sources = [one for one, schema in self.schemas.items() if not isinstance(schema, str) and column in schema]
-        labels = f'select distinct {sql.name(column)} as label from {{}} where label is not null'
-        found = [self.warehouse.query(labels.format(one), seconds=SECONDS)['label'] for one in sources]
-        return sorted({label for labels in found for label in labels})
+        """Every label of *column* that a tile has, whatever a filter keeps, sorted.
+
+        An entry has those of its dimension, which a run keeps beside the
+        millions of rows that would have to be read for them otherwise.
+        """
+        found = set()
+        for (view, _), schema in self.schemas.items():
+            if not isinstance(schema, str) and column in schema:
+                source = sql.name(view) if view else self._table(column)
+                rows = self.warehouse.query(
+                    f'select distinct {sql.name(column)} as label from {source}', seconds=SECONDS
+                )
+                found |= set(rows['label'].drop_nulls())
+        return sorted(found)
+
+    def _table(self, column: str) -> str:
+        """Where the labels of an entry's *column* are, as SQL."""
+        if column in ('scenario', self.warehouse.slices):
+            return 'scenarios' if column == 'scenario' else 'solves'
+        return sql.table(f'source.{column}')
 
     def _drawn(self) -> dict[str, None]:
         """Every column a chart reads as labels: all but the number it draws, and a scale such as a time."""
         found = {}
         for tile in self.dashboard.tiles:
-            schema = self.schemas[_source(tile)]
+            schema = self.schemas[_named(tile)]
             if not (isinstance(schema, str) or _mismatch(tile.drawn, schema)):
                 found |= dict.fromkeys(_labelled(tile.drawn, schema))
         return found
@@ -199,50 +251,38 @@ class _Page:
 
     def draw(self, tile: Tile, filters: list[dict[str, Any]]) -> dict[str, Any]:
         """The rows of *tile*, or the problem that keeps it from having any."""
-        schema = self.schemas[_source(tile)]
+        schema = self.schemas[_named(tile)]
         if isinstance(schema, str):
             return {'problem': schema}
         kept = {one['column']: one['chosen'] for one in filters if one['column'] in schema}
         one = {column for column, labels in kept.items() if len(labels) == 1 and column not in tile.at}
         if wrong := _unsettled(tile, schema, one):
             return {'problem': wrong}
+        said = {}
         try:
-            rows = self.warehouse.query(_select(tile, schema, kept), limit=ROWS + 1, seconds=SECONDS)
+            if tile.show is None:
+                rows = self.warehouse.query(_select(tile, kept), limit=ROWS + 1, seconds=SECONDS)
+            else:
+                drawn = aggregate.draw(self.warehouse, tile, kept, ROWS + 1)
+                rows, said = drawn.rows, {'said': drawn.said, 'mind': drawn.mind, 'measured': drawn.unit}
         except ProjectError as error:
             return {'problem': str(error)}
         found = problem(tile.drawn, rows)
-        return {'problem': found} if found else {'rows': rows}
+        return {'problem': found} if found else {'rows': rows, **said}
 
 
-def _source(tile: Tile) -> str:
-    """What *tile* selects from, as SQL: its view, or its entry with the scenarios that asked for each run."""
-    if tile.show is None:
-        return sql.name(tile.view)
-    return f'(select scenario, entry.* exclude (run) from scenarios join {sql.table(tile.show)} as entry using (run))'
+def _named(tile: Tile) -> tuple[str | None, str | None]:
+    """What *tile* is of: its view, or its entry."""
+    return tile.view, tile.show
 
 
-def _select(tile: Tile, schema: pl.Schema, kept: Mapping[str, list[Any]]) -> str:
-    """The rows *tile* draws, as SQL: of the labels *kept* by a filter, or by the tile, whose own word goes first.
-
-    Of an entry, what is added up is added up before a mean is taken of it, so
-    the mean day of a sum over hours is the mean of the days' sums.
-    """
-    labels = {**kept, **{column: _listed(some) for column, some in tile.at.items()}}
+def _select(tile: Tile, kept: Mapping[str, list[Any]]) -> str:
+    """The rows of a view that have the labels *kept* by a filter, as SQL."""
     where = ' and '.join(
         f'{sql.name(column)} in ({", ".join(sql.quoted(str(label)) for label in some)})'
-        for column, some in labels.items()
+        for column, some in kept.items()
     )
-    text = f'from {_source(tile)}' + (f' where {where}' if where else '')
-    if tile.show is None:
-        return text
-    shown = [column for column in schema if column in {tile.x, tile.y, tile.color, tile.facet}]
-    means = [column for column, how in tile.over.items() if how == 'mean']
-    text = f'select {_and([*shown, *means])}sum(value) as value {text} group by all having count(*) > 0'
-    return f'select {_and(shown)}avg(value) as value from ({text}) group by all having count(*) > 0' if means else text
-
-
-def _and(columns: list[str]) -> str:
-    return ''.join(f'{sql.name(column)}, ' for column in columns)
+    return f'from {sql.name(tile.view)}' + (f' where {where}' if where else '')
 
 
 def problem(tile: Tile, rows: pl.DataFrame) -> str | None:
@@ -252,7 +292,11 @@ def problem(tile: Tile, rows: pl.DataFrame) -> str | None:
     times as much, so rows that no channel tells apart are refused.
     """
     if rows.height > ROWS:
-        return f'There are more than {ROWS:,} rows. Aggregate or filter them' + (' in the view' if tile.view else '')
+        rewrite = (
+            "Take fewer steps with 'every', a part of them with 'range', or put a dimension together with 'over'"
+            if tile.show else 'Aggregate or filter them in the query'
+        )  # fmt: skip
+        return f'There are more than {ROWS:,} rows. {rewrite}'
     if (mismatch := _mismatch(tile, rows.schema)) or tile.mark == 'table':
         return mismatch
     drawn = value(tile, rows.schema)

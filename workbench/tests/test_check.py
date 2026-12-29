@@ -24,8 +24,16 @@ def checked(project: Project, capsys: pytest.CaptureFixture) -> list[dict]:
     return report['problems']
 
 
-def test_the_project_as_committed_has_no_problem(capsys):
-    assert checked(Project(PATHWAY), capsys) == []
+@pytest.mark.parametrize('name', ['pathway', 'regions'])
+def test_a_project_as_committed_has_no_problem(name: str, capsys):
+    assert checked(Project(PATHWAY.parent / name), capsys) == []
+
+
+def test_what_a_sweep_goes_along_has_a_unit_too(pathway, capsys):
+    settings = SETTINGS.replace('hour: h', 'hour: h\n  year: a')
+    assert checked(pathway({'project.yaml': settings}), capsys) == [], (
+        'no spec declares year, and p has it all the same'
+    )
 
 
 def test_a_single_solve_with_dates_and_a_relation_has_no_problem(dispatch, capsys):
@@ -52,6 +60,8 @@ def test_a_single_solve_with_dates_and_a_relation_has_no_problem(dispatch, capsy
         pytest.param({'bindings/avail.py': "def avail(raw, levers): return raw['weather']"}, "bindings/avail.py: 'weather'", id='polars raises'),
         pytest.param({'bindings/avail.py': "def avail(raw, levers): return raw['capacity_factor']"}, 'bindings/avail.py: returns the columns day, hour, solar, wind', id='polars returns other columns'),
         pytest.param({'bindings/rates.sql': 'select 1'}, "bindings/rates: no scenario's spec declares 'rates'", id='a binding of nothing'),
+        pytest.param({'project.yaml': SETTINGS.replace('hour: h', 'hours: h')}, "project.yaml: units: no scenario's spec has 'hours'", id='units: of nothing'),
+        pytest.param({'project.yaml': SETTINGS.replace('hour: h', 'balance: EUR/MWh')}, "project.yaml: units: no scenario's spec has 'balance'. Its price is 'dual.balance'", id='units: a constraint without its schema'),
         pytest.param({'views/fleet.sql': 'select capacity from total'}, 'views/fleet.sql: Binder Error: Referenced column "capacity" not found', id='view: no such column'),
         pytest.param({'views/fleet.sql': 'select value from totals'}, 'totals does not exist', id='view: no such quantity'),
         pytest.param({'views/fleet.sql': 'from fleet'}, 'views/fleet.sql reads itself', id='view: reads itself'),
@@ -67,9 +77,19 @@ def test_a_single_solve_with_dates_and_a_relation_has_no_problem(dispatch, capsy
         pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: nope}]'}, 'dashboards/mine.yaml: tiles.0: views/nope.sql does not exist', id='tile: no such view'),
         pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity, mark: line, x: period, y: mw}]'}, "tiles.0: x: views/capacity.sql returns no column 'period'. It returns: scenario, year, generator, mw", id='tile: no such column'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T}]'}, "tiles.0: a tile names a view, or an entry of the spec as 'show', and not both", id='tile: of nothing'),
-        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: capacity, at: {year: 2030}}]'}, "tiles.0: 'at' and 'over' go with 'show'", id='tile: a view held at a label'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: capacity, at: {year: 2030}}]'}, "tiles.0: 'at', 'range', 'every' and 'over' go with 'show'", id='tile: a view held at a label'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, y: value}]'}, "tiles.0: the value of 'p' is drawn as y, so leave y out", id='tile: an entry with its value named'),
-        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, over: {hour: sum}}]'}, "tiles.0: 'hour' is on a channel, so it cannot be put together by 'over' as well", id='tile: drawn and added up'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, every: {hour: day}}]'}, "tiles.0: every: 'hour' is a number and no time. Say how many go together, as {hour: 24}", id='tile: steps of time of a number'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, every: {day: 2}}]'}, "tiles.0: 'every' cuts 'day' into steps to draw, so name it as x, y, color or facet", id='tile: steps of what is not drawn'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, range: {hour: [noon, 14]}}]'}, "tiles.0: range: 'noon' is not a number, which the labels of 'hour' are", id='tile: a range of no number'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, range: {day: [winter, summer]}}]'}, "tiles.0: range: the labels of 'day' are names, in no order of size. Keep some of them with 'at'", id='tile: a range of names'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, range: {hour: [3]}}]'}, 'tiles.0.range: ', id='tile: a range with one end'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, range: {day: [a, b]}, at: {day: winter}}]'}, "tiles.0: 'at' and 'range' both say which labels of 'day' to keep. Name one of them", id='tile: held and ranged'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: emissions, mark: line, x: year, over: {scenario: sum}}]'}, 'tiles.0: scenarios are alternatives, so they do not add up', id='tile: scenarios added up'),
+        pytest.param({'project.yaml': 'levers: {demand_outlook: {default: reference}, solar_cost: {default: 1.0}, co2_policy: {default: none}}\nsweep: {each: label, dim: year, carry: {existing: total}}\nweights: {year: weight}'}, "project.yaml: weights: the spec has no dimension 'year'", id='weights: the sweep'),
+        pytest.param({'project.yaml': 'levers: {demand_outlook: {default: reference}, solar_cost: {default: 1.0}, co2_policy: {default: none}}\nsweep: {each: label, dim: year, carry: {existing: total}}\nweights: {day: heft}'}, "project.yaml: weights: the spec has no parameter 'heft'", id='weights: no such parameter'),
+        pytest.param({'project.yaml': 'levers: {demand_outlook: {default: reference}, solar_cost: {default: 1.0}, co2_policy: {default: none}}\nsweep: {each: label, dim: year, carry: {existing: total}}\nweights: {day: load}'}, "project.yaml: weights: 'load' has the dimensions day, hour, and has to have day alone", id='weights: of more than one dimension'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, over: {hour: sum}}]'}, "tiles.0: 'hour' is on a channel, so 'over' cannot put it together, unless 'every' cuts it into steps", id='tile: drawn and added up'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: power, mark: line, x: hour}]'}, "tiles.0: show: the spec has no 'power'", id='tile: no such entry'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: balance, mark: line, x: hour}]'}, "tiles.0: show: the spec has no 'balance'. Its price is 'dual.balance'", id='tile: a constraint without its schema'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: generator}]'}, "tiles.0: show: 'generator' is a list of labels, and has no value to draw", id='tile: a dimension'),

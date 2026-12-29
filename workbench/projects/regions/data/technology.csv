@@ -1,0 +1,5 @@
+position,tech,cost_per_mwh,mw
+1,solar,0.0,300
+2,wind,1.0,250
+3,hydro,5.0,60
+4,gas,,320

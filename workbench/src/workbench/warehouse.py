@@ -23,7 +23,7 @@ from pathlib import Path
 import duckdb
 import polars as pl
 
-from workbench import bindings, sql
+from workbench import bindings, nature, sql
 from workbench.project import Case, Project, ProjectError
 from workbench.runs import Run, every, last
 
@@ -64,16 +64,18 @@ class Warehouse:
 
     Attributes:
         order: The scenarios as the project's files name them, or the *cases* as they were given.
+        slices: The dimension a sweep solves label by label, if there is a sweep.
     """
 
     def __init__(self, project: Project, runs: Path, cases: Mapping[str, Run] | None = None) -> None:
         self.project, self.runs, self.known = project, runs, every(runs)
         if not self.known:
             raise ProjectError(f'{runs} has no run yet. Solve one first: workbench run')
-        self._con, self._defined = _connection(runs), set()
+        self._con, self._defined, self._columns = _connection(runs), set(), {}
+        self.slices = bindings.sliced(project)
         self.order = list(project.scenarios if cases is None else cases)
         _create(self._con, 'scenarios', _scenarios(project, _latest(self.known) if cases is None else cases))
-        _solves(self._con, runs, self.known, bindings.sliced(project))
+        _solves(self._con, runs, self.known, self.slices)
 
     def query(self, text: str, *, limit: int | None = None, seconds: float | None = None) -> pl.DataFrame:
         """The rows of *text*, one SELECT or the name of a view.
@@ -100,6 +102,34 @@ class Warehouse:
             raise ProjectError(str(error)) from error
         finally:
             timer.cancel()
+
+    def columns(self, table: str) -> pl.Schema:
+        """The columns of a table over the runs, by its name with its schema.
+
+        Raises:
+            ProjectError: No run has it.
+        """
+        if table not in self._columns:
+            self._columns[table] = self.query(f'from {sql.table(table)}', limit=0).schema
+        return self._columns[table]
+
+    def named(self, show: str) -> str:
+        """The table that *show* names, as ``primal.p`` for ``p``, looked up as a query looks it up.
+
+        Raises:
+            ProjectError: No run has it.
+        """
+        for table in [show] if '.' in show else [f'{schema}.{show}' for schema in SEARCHED]:
+            try:
+                self.columns(table)
+            except ProjectError:
+                continue
+            return table
+        raise ProjectError(f"No run has '{show}' yet. Solve a scenario whose spec declares it")
+
+    def nature(self, run: str) -> nature.Nature:
+        """What the spec that *run* was solved with says of its entries."""
+        return nature.written((self.runs / run / 'spec.yaml').read_text())
 
     def _stored(self, schema: str, name: str) -> None:
         """``<schema>.<name>`` over every run that has it: one file for a solve, one per slice for a sweep."""
