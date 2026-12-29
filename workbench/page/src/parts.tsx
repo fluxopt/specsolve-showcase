@@ -15,6 +15,37 @@ export function Problems({ error }: { error: unknown }) {
   )
 }
 
+interface Keeping {
+  file: string
+  /** Whether the file is still the one that was changed. */
+  fits: boolean
+  save: { isPending: boolean; error: unknown; reset: () => void }
+  keep: () => void
+  discard: () => void
+}
+/** That something was changed and is in no file yet, and the way to keep it. */
+export function Kept({ file, fits, save, keep, discard }: Keeping) {
+  if (!fits && save.isPending) return null
+  return (
+    <div className="notice" role="status">
+      <span className="grow">
+        {fits ? 'Your changes are not in ' : 'Your changes no longer fit '}
+        <code>{file}</code>
+        {fits ? ' yet.' : ', which has changed in the meantime.'}
+      </span>
+      {fits && (
+        <button className="btn go" disabled={save.isPending} onClick={keep}>
+          Save
+        </button>
+      )}
+      <button className="btn" disabled={save.isPending} onClick={() => (save.reset(), discard())}>
+        Discard
+      </button>
+      {Boolean(save.error) && <Problems error={save.error} />}
+    </div>
+  )
+}
+
 interface Parted {
   /** What the part is made of. Another one is a new try. */
   of: unknown

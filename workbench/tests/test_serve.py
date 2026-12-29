@@ -103,6 +103,19 @@ def test_a_tile_is_drawn_and_kept_on_a_board(fresh):
     assert client.get('/api/project').json()['dashboards']['mine'] == 'My own'
 
 
+def test_the_model_is_read_changed_and_saved(fresh):
+    client, _ = fresh
+    settled(client, client.post('/api/jobs', json={'scenario': 'base'}).json()['id'])
+    read = client.get('/api/model').json()
+    text = read['text'].replace('p <= total * avail', 'p <= 0.9 * total * avail')
+    saved = client.put('/api/model', json=read | {'text': text}).json()
+    assert client.get('/api/model').json() == {'digest': saved['digest'], 'text': text}
+    assert '0.9 * avail' in client.get('/api/model/base').json()['yaml'], 'every scenario starts from it'
+    assert states(client)['base'] == 'changed', 'it was solved with the model before'
+    refused = client.put('/api/model', json=read)
+    assert refused.status_code == 422 and 'has changed' in refused.json()['problems'][0], 'the first text is no more'
+
+
 def test_a_scenario_kept_from_the_page_is_one_like_the_others(fresh):
     client, _ = fresh
     assert client.put('/api/scenarios/mine', json={'levers': {'solar_cost': 1}}).status_code == 204

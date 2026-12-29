@@ -2,6 +2,8 @@
 import { QueryClient, useMutation, useQuery } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 
+import { drafts, type Unsaved } from './drafts'
+
 export type Cell = string | number | boolean | null
 export type Row = Record<string, Cell>
 export type Kind = 'number' | 'time' | 'text'
@@ -272,17 +274,14 @@ export const filed = ({ digest, filters }: Dashboard): Pick<Board, 'filters'> =>
 
 export const useSaveBoard = () =>
   useMutation({ mutationFn: ({ name, board }: { name: string; board: Board }) => save(name, board), onSettled: after(() => reread('dashboard')) })
+export const boardFile = (name: string) => `dashboards/${name}.yaml`
 const save = (name: string, board: Board) => call<{ digest: string }>(`dashboards/${name}`, post(board, 'PUT'))
 
 /** What was changed on a board and is not in its file yet: the title, and each tile by its place in the file. */
-export interface Draft {
-  /** The file that the places are of. */
-  digest: string | null
+export interface Draft extends Unsaved {
   title: string
   tiles: { was: number; title: string }[]
 }
-/** The drafts of this visit, by board. They outlive a look at another tab. */
-export const drafts = new Map<string, Draft>()
 
 /** Put a tile on a board that is there, in place of the one *at* or after the last, as the file is now. A draft of the board stays one. */
 export const usePin = () =>
@@ -294,10 +293,11 @@ export const usePin = () =>
       if (at !== null && tiles[at]) tiles[at] = { was: at, tile }
       else tiles.push({ was: null, tile })
       const { digest } = await save(name, { digest: board.digest, title: board.title, description: board.description, ...filed(board), tiles })
-      const draft = drafts.get(name)
+      const draft = drafts.get(boardFile(name)) as Draft | undefined
       if (draft?.digest !== board.digest) return
       const added = tiles.length > board.tiles.length ? [{ was: tiles.length - 1, title: tile.title }] : []
-      drafts.set(name, { ...draft, digest, tiles: [...draft.tiles, ...added] })
+      const next: Draft = { ...draft, digest, tiles: [...draft.tiles, ...added] }
+      drafts.set(boardFile(name), next)
     },
     onSettled: after(() => reread('dashboard')),
   })
@@ -338,6 +338,14 @@ export const useModel = (scenario: string) =>
     queryFn: () => call<Model>(`model/${encodeURIComponent(scenario)}`),
     enabled: scenario !== '',
   })
+
+/** `model.yaml` as it is written, before any patch. */
+export interface Text extends Unsaved {
+  text: string
+}
+export const useText = () => useQuery({ queryKey: ['text'], queryFn: () => call<Text>('model') })
+export const useSaveText = () =>
+  useMutation({ mutationFn: (typed: Text) => call<{ digest: string }>('model', post(typed, 'PUT')), onSettled: after(() => reread('text')) })
 
 export type Answer = Table & { more: boolean; problem: string | null; labels: Labels }
 export const useSelect = () =>

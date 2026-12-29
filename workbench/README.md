@@ -67,6 +67,7 @@ of are on the left. Tick two cases, and every chart compares them.
   results before and after. Two cases compare the same way.
 - **More** has the *Model*, which is the spec as maths and as YAML with a scenario's
   patches in it, and *SQL*, a query over every run for what one entry cannot say.
+  *Edit* on the Model page changes `model.yaml` itself.
 
 *Try levers* solves a scenario with its levers moved. The answer joins the cases,
 and can be kept as a scenario file. The address of the page has all that is on
@@ -80,11 +81,19 @@ What breaks stays small. A tile that cannot be drawn says so in its own place, a
 the others stay. While the server is away the page says that too, keeps what is on
 screen, and reads everything again once the server is back.
 
-The page writes two things, `dashboards/<name>.yaml` and new files under
+The page writes `dashboards/<name>.yaml`, `model.yaml` and new files under
 `scenarios/`, and nothing else in the project. They are the files a person would
 write: a dashboard keeps its comments, and its difference to the last commit is
 the change that was made. If somebody else has changed the file in the meantime,
-the page does not write over it. Data, bindings and the spec are edited as files.
+the page does not write over it. Data, bindings and patches are edited as files.
+
+The model is edited in [mathspec-editor](https://github.com/fluxopt/mathspec-editor),
+which colours, completes and explains what the file declares. A text that mathspec
+refuses is not written. It stays in the editor, with the refusal on its line. The
+editor follows a later mathspec than the one that solves here. A model that has
+`relations:` is therefore marked there, and is saved all the same: mathspec itself
+has the last word, and not the marks. The version of the editor is a commit in
+[`page/package.json`](page/package.json).
 
 An edited file shows at once. What the server has drawn it remembers for as long
 as the project's files and the runs are as they were, so a second visit to a board
@@ -94,7 +103,7 @@ run `npm run dev` in `page/` beside the server.
 
 There are no users and no passwords. `serve` answers this machine alone unless
 `--host` says otherwise, and then everyone who can reach it can solve, query, and
-save dashboards and scenarios.
+save dashboards, scenarios and the model.
 
 ## The project folder
 
@@ -296,7 +305,7 @@ names a column the model no longer has is found before anything is solved.
 
 - the bindings return the rows the solve job in [`../src`](../src/showcase/scenarios.py)
   builds in Python, for its four scenarios, and the spec is the same;
-- 63 mistakes in a project folder are each named by their file, before a solve;
+- 64 mistakes in a project folder are each named by their file, before a solve;
 - what a tile puts together is what a plain loop over the archive's rows makes of it,
   for 240 tiles drawn at random over six kinds of entry;
 - what moves between two scenarios is the number that its own chart draws;
@@ -314,6 +323,8 @@ project:
   and the review shows the file; a changed scenario is beside what it was;
 - wherever a dimension is moved, every dimension is in one place, and the server
   draws a sample of 120 of the charts that this leads to;
+- a change of the model is saved as it was typed, and what mathspec refuses is marked on
+  its line and not written;
 - a year of hours opens in steps, a drag looks closer, and what is on screen goes on a
   board;
 - a broken answer takes its own tile alone, and the page gets over a server that is away;

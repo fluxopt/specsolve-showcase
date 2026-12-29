@@ -219,7 +219,10 @@ test('the model of a scenario has its patches in it', async ({ page }) => {
   await expect(page.locator('main .katex').first()).toBeVisible()
   await expect(page.locator('main').getByText('no_power')).toBeVisible()
   await page.getByRole('button', { name: 'YAML' }).click()
-  await expect(page.locator('main pre')).toContainText('no_power:')
+  const yaml = page.getByRole('textbox', { name: 'The model, in YAML' })
+  await yaml.press('Control+End')
+  await expect(yaml, 'the end of the constraints').toContainText('no_power:')
+  await expect(yaml, 'it is put together from several files, so it is for reading').toHaveAttribute('aria-readonly', 'true')
 })
 
 test('a query becomes a chart, and a view goes on a board', async ({ page }) => {
@@ -249,7 +252,7 @@ test('a query that is refused says why', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText('Write one SELECT')
 })
 
-for (const path of ['boards/overview', 'explore?show=p', 'explore?show=total&mark=table', 'boards/pathway', 'boards/dispatch', 'review', 'review?since=cases', 'model', 'sql'])
+for (const path of ['boards/overview', 'explore?show=p', 'explore?show=total&mark=table', 'boards/pathway', 'boards/dispatch', 'review', 'review?since=cases', 'model', 'model?as=edit', 'sql'])
   test(`a phone has ${path} without scrolling sideways`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto(`/#/${path}`)

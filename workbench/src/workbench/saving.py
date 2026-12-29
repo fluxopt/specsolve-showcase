@@ -1,8 +1,9 @@
-"""What the page writes into the project folder: dashboards and scenarios, as the files a person would write.
+"""What the page writes into the project folder: dashboards, scenarios and the model, as the files a person would write.
 
 Nothing else in a project folder is ever written. A dashboard keeps its
 comments and the layout of every tile that did not change, so that its
-difference to the last commit is the change that was made.
+difference to the last commit is the change that was made. The model is the
+text a person typed.
 """
 
 from __future__ import annotations
@@ -16,11 +17,12 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+import mathspec
 from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
-from workbench.project import Dashboard, Project, ProjectError, Scenario, Tile
+from workbench.project import Dashboard, Project, ProjectError, Scenario, Tile, parsed
 
 #: Held from reading a file's digest to writing the file, so that of two changes at once the second is refused.
 SAVING = threading.Lock()
@@ -48,9 +50,16 @@ class Board(BaseModel):
     tiles: list[Placed]
 
 
+class Text(BaseModel):
+    """``model.yaml`` to save, and the file it was read from, by :func:`digest`."""
+
+    digest: str | None
+    text: str
+
+
 def digest(project: Project, name: str) -> str | None:
-    """What tells one text of ``dashboards/<name>.yaml`` from another, or ``None`` where there is no such file."""
-    file = project.root / 'dashboards' / f'{name}.yaml'
+    """What tells one text of the file *name* from another, or ``None`` where there is no such file."""
+    file = project.root / name
     return hashlib.sha256(file.read_bytes()).hexdigest()[:16] if file.is_file() else None
 
 
@@ -62,7 +71,7 @@ def dashboard(project: Project, name: str, board: Board) -> None:
             since it was read, or a dashboard the project would refuse.
     """
     file = _file(project, 'dashboards', name)
-    if board.digest != digest(project, name):
+    if board.digest != digest(project, f'dashboards/{name}.yaml'):
         raise ProjectError(
             f'dashboards/{name}.yaml has changed since this page read it. Read it again, and repeat your change'
             if file.is_file() and board.digest else f'dashboards/{name}.yaml exists already. Choose another name'
@@ -115,6 +124,23 @@ def scenario(project: Project, name: str, one: Scenario) -> None:
         raise
 
 
+def model(project: Project, typed: Text) -> None:
+    """Write ``model.yaml`` as it was typed, once mathspec loads it.
+
+    A binding, a patch or a dashboard that no longer fits does not keep it
+    from being written, because a change may take more than one file.
+    ``check`` names them.
+
+    Raises:
+        ProjectError: A file that has changed since it was read, or a text that mathspec refuses.
+    """
+    if typed.digest != digest(project, 'model.yaml'):
+        raise ProjectError('model.yaml has changed since this page read it. Read it again, and repeat your change')
+    text = typed.text.removesuffix('\n') + '\n'
+    parsed('model.yaml', lambda: mathspec.to_spec(text))
+    _put(project.root / 'model.yaml', text)
+
+
 def _file(project: Project, folder: str, name: str) -> Path:
     if not re.fullmatch(r'\w[\w-]*', name):
         raise ProjectError(f"'{name}' cannot be the name of a file. Use letters, digits, - and _")
@@ -130,7 +156,7 @@ def _yaml() -> YAML:
 
 
 def _write(file: Path, yaml: YAML, written: CommentedMap, model: type[BaseModel]) -> None:
-    """*written* at *file*, renamed into place, once *model* accepts what the text says."""
+    """*written* at *file*, once *model* accepts what the text says."""
     text = io.StringIO()
     yaml.dump(written, text)
     try:
@@ -139,9 +165,14 @@ def _write(file: Path, yaml: YAML, written: CommentedMap, model: type[BaseModel]
         raise ProjectError(
             *(f'{file.name}: {one["msg"].removeprefix("Value error, ")}' for one in error.errors())
         ) from error
+    _put(file, text.getvalue())
+
+
+def _put(file: Path, text: str) -> None:
+    """*text* at *file*, renamed into place, so that nobody reads half of it."""
     file.parent.mkdir(exist_ok=True)
     part = file.with_name(f'.{file.name}.{os.getpid()}')
-    part.write_text(text.getvalue())
+    part.write_text(text)
     part.replace(file)
 
 

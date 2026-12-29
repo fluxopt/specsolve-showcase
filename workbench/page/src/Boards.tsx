@@ -1,10 +1,11 @@
 /** The dashboards of the project: charts side by side, each a few lines of a file that this page can rewrite. */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
-import { bare, drafts, filed, useDashboard, useSaveBoard, useSolve, type Dashboard, type Draft, type Filter, type Shown } from './api'
+import { bare, boardFile, filed, useDashboard, useSaveBoard, useSolve, type Dashboard, type Draft, type Filter, type Shown } from './api'
+import { useDraft } from './drafts'
 import { Drawing, Unsolved } from './Explore'
 import { label } from './format'
-import { Pick, Problems, Segment, Whole } from './parts'
+import { Kept, Pick, Problems, Segment, Whole } from './parts'
 import { go, link, said } from './place'
 import { keep as query } from './Sql'
 import { Differences, KeyFigures } from './Summary'
@@ -34,19 +35,8 @@ function Board({ name }: { name: string }) {
   const chosen = new URLSearchParams([...place.asked].filter(([column]) => column !== 'case'))
   const one = chosen.getAll('scenario').filter((name) => cases.includes(name))
   const { data, error, isPlaceholderData } = useDashboard(name, said(chosen, 'scenario', one.length ? one : cases))
-  const [draft, setDraft] = useState(drafts.get(name) ?? null)
+  const [draft, change] = useDraft<Draft>(boardFile(name))
   const save = useSaveBoard()
-  const change = (next: Draft | null) => {
-    if (next) drafts.set(name, next)
-    else drafts.delete(name)
-    setDraft(next)
-  }
-  useEffect(() => {
-    if (!draft) return
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [draft])
   if (error) return <Problems error={error} />
   if (!data) return <p className="note">Reading the runs…</p>
   const fits = draft?.digest === data.digest
@@ -70,24 +60,7 @@ function Board({ name }: { name: string }) {
           <p className="lede">{data.description}</p>
         </div>
       </div>
-      {draft && (fits || !save.isPending) && (
-        <div className="notice" role="status">
-          <span className="grow">
-            {fits ? 'Your changes are not in ' : 'Your changes no longer fit '}
-            <code>dashboards/{name}.yaml</code>
-            {fits ? ' yet.' : ', which has changed in the meantime.'}
-          </span>
-          {fits && (
-            <button className="btn go" disabled={save.isPending} onClick={keep}>
-              Save
-            </button>
-          )}
-          <button className="btn" onClick={() => (save.reset(), change(null))}>
-            Discard
-          </button>
-          {save.error && <Problems error={save.error} />}
-        </div>
-      )}
+      {draft && <Kept file={boardFile(name)} fits={fits} save={save} keep={keep} discard={() => change(null)} />}
       <Filters filters={data.filters} />
       <div className={isPlaceholderData ? 'board waiting' : 'board'}>
         {now.tiles.map(({ was, title }, at) => {

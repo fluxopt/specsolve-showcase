@@ -147,7 +147,7 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
             found = dashboards.read(Project(root), name, chosen, runs=folder)
             return found | {
                 'tiles': [_drawn(tile) for tile in found['tiles']],
-                'digest': saving.digest(Project(root), name),
+                'digest': saving.digest(Project(root), f'dashboards/{name}.yaml'),
             }
 
         return remembered(('dashboard', name, *asked), work)
@@ -157,7 +157,7 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
         project = Project(root)
         with saving.SAVING:
             saving.dashboard(project, name, board)
-            return {'digest': saving.digest(project, name)}
+            return {'digest': saving.digest(project, f'dashboards/{name}.yaml')}
 
     @app.put('/api/scenarios/{name}', status_code=204)
     def save_scenario(name: str, scenario: Scenario) -> None:
@@ -215,6 +215,19 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
     @app.get('/api/changes')
     def changed(since: Literal['HEAD', 'main'] = 'HEAD') -> dict[str, Any] | None:
         return changes.read(Project(root), folder, since)
+
+    @app.get('/api/model')
+    def model_file() -> dict[str, str | None]:
+        """``model.yaml`` as it stands. The digest is taken first, so a change in between is not saved over."""
+        file = Project(root).root / 'model.yaml'
+        return {'digest': saving.digest(Project(root), file.name), 'text': file.read_text() if file.is_file() else ''}
+
+    @app.put('/api/model')
+    def save_model(typed: saving.Text) -> dict[str, Any]:
+        project = Project(root)
+        with saving.SAVING:
+            saving.model(project, typed)
+            return {'digest': saving.digest(project, 'model.yaml')}
 
     @app.get('/api/model/{scenario}')
     def model(scenario: str) -> dict[str, Any]:

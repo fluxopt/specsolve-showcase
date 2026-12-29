@@ -70,6 +70,7 @@ def test_a_single_solve_with_dates_and_a_relation_has_no_problem(dispatch, capsy
         pytest.param({'scenarios/base.yaml': 'levers: {solar_cost: cheap}'}, "lever 'solar_cost' is 'cheap', and its default in project.yaml is 1.0. Write a float", id='scenario: wrong type'),
         pytest.param({'scenarios/base.yaml': 'lever: {}'}, 'scenarios/base.yaml: lever: Extra inputs are not permitted', id='scenario: no such key'),
         pytest.param({'scenarios/base.yaml': 'patches: [none]'}, 'patches/none.yaml does not exist', id='scenario: no such patch'),
+        pytest.param({'model.yaml': 'version: 0\nparameters: {load: {dims: [}\n'}, 'model.yaml: this is not YAML: while parsing', id='a spec that is no YAML'),
         pytest.param({'patches/no_new_gas.yaml': 'constraints: {no_new_gas: {dims: [generator], expression: built <= 0}}'}, 'model.yaml with patches/no_new_gas.yaml:', id='a patch that does not load'),
         pytest.param({'project.yaml': 'levers: {solar_cost: {}}'}, 'project.yaml: levers.solar_cost.default: Field required', id='a lever without a default'),
         pytest.param({'project.yaml': 'levers: {policy: {default: a, choices: [b, c]}}'}, "project.yaml: levers.policy: the default 'a' is none of the choices ['b', 'c']", id='a default that is no choice'),

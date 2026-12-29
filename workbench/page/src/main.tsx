@@ -45,7 +45,7 @@ function App() {
         <main className="middle" ref={middle}>
           <Tabs />
           <Checked />
-          {(tab === 'explore' || tab === 'boards') && <Stale />}
+          {(tab === 'explore' || tab === 'boards' || tab === 'model') && <Stale />}
           <Whole key={tab} of={at} what="This page">
             <Page />
           </Whole>

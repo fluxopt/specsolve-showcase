@@ -25,6 +25,13 @@
   --ramp-low: light-dark(#cce3fd, #10294a);
   --ramp-high: light-dark(#338ced, #257de0);
   --ramp-top: light-dark(#0e3d7e, #cce3fd);
+  --mathspec-ink: var(--ink);
+  --mathspec-page: var(--bg);
+  --mathspec-surface: var(--side);
+  --mathspec-muted: var(--dim);
+  --mathspec-rule: var(--line);
+  --mathspec-accent: var(--accent);
+  --mathspec-error: var(--bad);
   --ts-chart-tooltip-background: var(--bg);
   --ts-chart-tooltip-color: var(--ink);
   --ts-chart-tooltip-border: 1px solid var(--line);
@@ -300,3 +307,10 @@ dialog h2 { font-size: 18px; overflow-wrap: anywhere; }
 @media (max-width: 480px) {
   .top strong { display: none; }
 }
+
+/* The search bar of the spec's editor, which CodeMirror colours for a light page alone. */
+.cm-editor .cm-panels { background: var(--side); color: var(--ink); border-color: var(--line); }
+.cm-editor .cm-panels .cm-textfield,
+.cm-editor .cm-panels .cm-button { background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; }
+.cm-editor .cm-panels button[name=close] { color: var(--ink); }
+.cm-editor .cm-panels label { white-space: nowrap; }

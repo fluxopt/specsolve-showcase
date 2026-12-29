@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from workbench import Project, ProjectError, saving
+from workbench.check import check
 from workbench.project import Scenario, Tile
 
 BOARD = """\
@@ -33,7 +34,7 @@ def mine(pathway) -> Path:
 
 def save(root: Path, tiles, *, title: str = 'Mine', name: str = 'mine', digest: str | None = 'read', **more) -> None:
     project = Project(root)
-    digest = saving.digest(project, name) if digest == 'read' else digest
+    digest = saving.digest(project, f'dashboards/{name}.yaml') if digest == 'read' else digest
     saving.dashboard(project, name, saving.Board(digest=digest, title=title, tiles=tiles, **more))
 
 
@@ -125,7 +126,7 @@ def test_a_new_board_is_a_new_file(mine):
 def test_the_overview_of_a_project_without_one_becomes_a_file_once_it_is_changed(dispatch):
     root = dispatch({}).root
     given = Project(root).dashboards['overview']
-    assert saving.digest(Project(root), 'overview') is None, 'there is no file yet'
+    assert saving.digest(Project(root), 'dashboards/overview.yaml') is None, 'there is no file yet'
     tiles = [saving.Placed(was=at, tile=tile) for at, tile in enumerate(given.tiles)]
     save(root, tiles[::-1], name='overview', title='Ours', digest=None, filters=given.filters)
     assert (root / 'dashboards' / 'overview.yaml').read_text().startswith('title: Ours\nfilters: {scenario: many}\n')
@@ -170,3 +171,50 @@ def test_a_scenario_that_is_refused_leaves_no_file(mine, name: str, one: dict, m
     with pytest.raises(ProjectError, match=message):
         saving.scenario(Project(mine), name, Scenario(**one))
     assert {file: file.read_bytes() for file in (mine / 'scenarios').iterdir()} == before
+
+
+def rewrite(root: Path, text: str, digest: str | None = 'read') -> None:
+    project = Project(root)
+    digest = saving.digest(project, 'model.yaml') if digest == 'read' else digest
+    saving.model(project, saving.Text(digest=digest, text=text))
+
+
+def test_a_model_is_written_as_it_was_typed(mine):
+    before = (mine / 'model.yaml').read_text()
+    typed = before.replace('p <= total * avail', 'p <= 0.9 * total * avail   # an outage').rstrip()
+    rewrite(mine, typed)
+    assert (mine / 'model.yaml').read_text() == typed + '\n', 'every comment and space, and a last line that ends'
+    assert '0.9' in str(Project(mine).case('base').spec.constraints['capacity'].expression)
+
+
+@pytest.mark.parametrize(
+    ('change', 'digest', 'message'),
+    [
+        pytest.param(
+            ('p <= total * avail', 'p <= totl * avail'), 'read', "model.yaml: Constraint 'capacity':", id='no such name'
+        ),
+        pytest.param(('version: 0', 'version: ['), 'read', 'model.yaml: this is not YAML:', id='no YAML'),
+        pytest.param(('version: 0', 'version: 0'), 'other', 'model.yaml has changed since', id='another file by now'),
+        pytest.param(('version: 0', 'version: 0'), None, 'model.yaml has changed since', id='a file by now'),
+    ],
+)
+def test_a_model_that_is_refused_leaves_the_file_alone(mine, change: tuple, digest: str | None, message: str):
+    before = (mine / 'model.yaml').read_text()
+    assert change[0] in before, 'the text that is changed is there'
+    with pytest.raises(ProjectError) as refused:
+        rewrite(mine, before.replace(*change), digest)
+    assert message in str(refused.value)
+    assert (mine / 'model.yaml').read_text() == before
+
+
+def test_a_path_is_no_model(mine):
+    """mathspec reads a text of one line as the path of a file."""
+    with pytest.raises(ProjectError, match='not a mapping of sections'):
+        rewrite(mine, str(mine / 'model.yaml'))
+
+
+def test_a_model_may_leave_the_rest_of_the_project_behind(mine):
+    """A change of a name goes through every file that has it, and the model is the first."""
+    before = (mine / 'model.yaml').read_text()
+    rewrite(mine, before.replace('emissions', 'co2'))
+    assert any('emissions' in problem for problem in check(Project(mine))), 'the files that still have the old name'

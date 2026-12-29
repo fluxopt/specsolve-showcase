@@ -15,7 +15,7 @@ Everything here is a text file or a table, so the folder is what a team versions
 from __future__ import annotations
 
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from functools import cached_property
@@ -62,6 +62,21 @@ class ProjectError(Exception):
     def __init__(self, *problems: str) -> None:
         super().__init__('\n'.join(problems))
         self.problems = list(problems)
+
+
+def parsed(named: str, read: Callable[[], Spec]) -> Spec:
+    """What mathspec has *read*, one spec at a time.
+
+    Raises:
+        ProjectError: What it refuses, as a problem of *named*.
+    """
+    try:
+        with PARSING:
+            return read()
+    except yaml.YAMLError as error:
+        raise ProjectError(f'{named}: this is not YAML: {error}') from error
+    except (MathSpecError, FileNotFoundError) as error:
+        raise ProjectError(f'{named}: {error}') from error
 
 
 class _File(BaseModel):
@@ -317,12 +332,8 @@ class Project:
         files = [self.root / 'patches' / f'{name}.yaml' for name in patches]
         if missing := [file.name for file in files if not file.is_file()]:
             raise ProjectError(f'patches/{missing[0]} does not exist, and a scenario names it')
-        try:
-            with PARSING:
-                return mathspec.override(self.root / 'model.yaml', files)
-        except (MathSpecError, FileNotFoundError) as error:
-            named = ' with '.join(['model.yaml', *(f'patches/{file.name}' for file in files)])
-            raise ProjectError(f'{named}: {error}') from error
+        named = ' with '.join(['model.yaml', *(f'patches/{file.name}' for file in files)])
+        return parsed(named, lambda: mathspec.override(self.root / 'model.yaml', files))
 
     def _read[F: _File](self, file: Path, model: type[F]) -> F:
         where = file.relative_to(self.root)
