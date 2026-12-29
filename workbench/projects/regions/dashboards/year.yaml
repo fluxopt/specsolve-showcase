@@ -23,6 +23,14 @@ tiles:
     duration: [snapshot]
     color: scenario
     over: {bus: mean}
+  - title: Price, hour by week
+    show: dual.balance
+    mark: cells
+    x: snapshot
+    y: snapshot.hour
+    facet: scenario
+    every: {snapshot: week}
+    over: {bus: mean}
   - title: Batteries in the first week of June
     show: level
     mark: line

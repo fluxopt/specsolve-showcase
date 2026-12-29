@@ -33,6 +33,7 @@ const month = new Intl.DateTimeFormat('en', { month: 'short', year: 'numeric', t
 export function label(cell: Cell | Date | undefined, every?: string | number): string {
   if (cell === null || cell === undefined) return '–'
   const text = cell instanceof Date ? cell.toISOString() : String(cell)
+  if (every === '.hour') return `${text.padStart(2, '0')}:00`
   if (typeof every === 'number') return `${text}–${Number(text) + every - 1}`
   if (every === 'week') return `week of ${text.slice(0, 10)}`
   if (every === 'month') return month.format(new Date(`${text.slice(0, 10)}T00:00Z`))

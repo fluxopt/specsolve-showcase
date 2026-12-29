@@ -87,7 +87,9 @@ screen, so a link shows somebody else the same view.
 A year of hours is drawn in steps that fit the screen, such as the average of each
 day, and the chart says which. Drag over a part of it to look closer, and the steps
 get finer. As a *Duration curve* it is every hour from the highest to the lowest, and
-the pointer says for how many hours a price is at least so high.
+the pointer says for how many hours a price is at least so high. *Hour by day* has the
+hours of a day down and the days across, so a noon in summer and an evening in winter are
+each in one corner. A line over the *Hour of the day* is the average day.
 
 What breaks stays small. A tile that cannot be drawn says so in its own place, and
 the others stay. While the server is away the page says that too, keeps what is on
@@ -200,6 +202,9 @@ tiles:
   and all of the last day included. `every: {snapshot: day}` draws a scale in steps,
   or `every: {hour: 6}` where its labels are numbers. A step is the average of what is
   in it, unless `over` says otherwise.
+- A channel may name a part of a time: `x: snapshot.hour` is the average day, and there
+  are `snapshot.weekday` and `snapshot.month`. With `mark: cells`, `x: snapshot`,
+  `every: {snapshot: day}` and `y: snapshot.hour`, each hour of each day is a cell.
 - `duration: [snapshot]` in place of `x` makes a `line` a duration curve. It sorts every
   number of the dimensions it lists from the highest, over how long each lasts.
   `duration: [hour, day]` sorts the hours of typical days into a year.
@@ -335,7 +340,7 @@ names a column the model no longer has is found before anything is solved.
 
 - the bindings return the rows the solve job in [`../src`](../src/showcase/scenarios.py)
   builds in Python, for its four scenarios, and the spec is the same;
-- 85 mistakes in a project folder are each named by their file, before a solve;
+- 91 mistakes in a project folder are each named by their file, before a solve;
 - what a tile puts together is what a plain loop over the archive's rows makes of it,
   for 240 tiles drawn at random over six kinds of entry, and for 100 duration curves;
 - what moves between two scenarios is the number that its own chart draws;
@@ -359,7 +364,8 @@ project:
   puts every tile where it was dropped, on 3,000 boards drawn at random; every step is
   taken back; every tile of every board is as high as its content on three screens;
 - a year of hours opens in steps, a drag looks closer, and what is on screen goes on a
-  board; what the pointer says of a duration curve is true of the prices behind it;
+  board; what the pointer says of a duration curve, and of an hour of a day, is true of
+  the prices behind it;
 - a broken answer takes its own tile alone, and the page gets over a server that is away;
 - no page logs an error, or is wider than a phone.
 

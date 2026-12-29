@@ -1,6 +1,7 @@
 """Every mistake in a project folder is found before anything is solved, and named by its file."""
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ from conftest import DISPATCH, PATHWAY
 
 from workbench import Project
 from workbench.cli import main
+from workbench.project import Tile
 
 SETTINGS = (PATHWAY / 'project.yaml').read_text()
 
@@ -172,3 +174,27 @@ def test_a_dimension_called_duration_keeps_its_name_to_itself(dispatch, capsys):
     curve = 'title: M\nfilters: {scenario: one}\ntiles: [{title: T, show: p, mark: line, duration: [time], color: duration}]'
     project = dispatch(files | {'dashboards/mine.yaml': curve})
     assert "p has a dimension 'duration' of its own" in str(checked(project, capsys))
+
+
+@pytest.mark.parametrize(
+    ('board', 'message'),
+    [
+        pytest.param('title: M\nfilters: {scenario: one, bus: one}\ntiles: [{title: T, show: load, mark: cells, x: snapshot, y: snapshot.hour}]', "tiles.0: 'snapshot' is on a channel beside a part of it, so cut it into steps with 'every', as {snapshot: day}", id='a part beside its whole'),
+        pytest.param('title: M\nfilters: {scenario: one, bus: one}\ntiles: [{title: T, show: load, mark: line, x: snapshot.minute}]', "tiles.0: x: 'snapshot' has no part 'minute'. It has: hour, weekday, month", id='no such part'),
+        pytest.param('title: M\nfilters: {scenario: one, bus: one}\ntiles: [{title: T, show: load, mark: bar, x: bus.hour, over: {snapshot: mean}}]', "tiles.0: x: 'bus' is no time, so it has no hour", id='a part of a name'),
+        pytest.param('title: M\nfilters: {scenario: one, bus: one}\ntiles: [{title: T, show: load, mark: bar, x: time.hour, over: {snapshot: mean}}]', "tiles.0: x: load has no dimension 'time.hour'. It has: scenario, snapshot, bus", id='a part of nothing'),
+        pytest.param('title: M\nfilters: {scenario: one, bus: one}\ntiles: [{title: T, show: load, mark: line, x: snapshot, every: {snapshot: day}, at: {snapshot.hour: 5}}]', "tiles.0: at: load has no dimension 'snapshot.hour'", id='held at a part'),
+        pytest.param('title: M\nfilters: {scenario: one, bus: one}\ntiles: [{title: T, show: load, mark: line, color: snapshot.month, duration: [snapshot]}]', "tiles.0: 'snapshot' is sorted along 'duration', so it is on no channel and not in 'over'", id='a part of what is sorted'),
+    ],
+)  # fmt: skip
+def test_a_part_of_a_time_is_one_of_those_there_are(tmp_path, capsys, board: str, message: str):
+    shutil.copytree(PATHWAY.parent / 'regions', tmp_path / 'regions', ignore=shutil.ignore_patterns('runs'))
+    (tmp_path / 'regions/dashboards/mine.yaml').write_text(board)
+    problems = checked(Project(tmp_path / 'regions'), capsys)
+    assert len(problems) == 1
+    assert message in str(problems[0])
+
+
+def test_a_view_can_have_a_column_with_a_dot():
+    tile = Tile(title='T', view='v', mark='cells', x='low', y='low.voltage', color='value')
+    assert tile.parts == {}, 'only an entry has times that have parts'

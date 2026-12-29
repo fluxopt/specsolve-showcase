@@ -1,5 +1,5 @@
 /** One entry of the model on screen: where each dimension goes, the chart, and what each case comes to. */
-import { lazy, Suspense, useMemo, useState, type DragEvent } from 'react'
+import { Children, lazy, Suspense, useMemo, useState, type DragEvent } from 'react'
 
 import { useDashboard, usePin, useProject, useSaveBoard, useTile, type Cell, type How, type Row, type Shown, type Table, type Tile } from './api'
 import { TileChart } from './chart'
@@ -7,13 +7,14 @@ import { Grid, Pivot } from './DataTable'
 import { change, label, short } from './format'
 import { Menu, Pick, Problems, Segment, Whole } from './parts'
 import { go, link } from './place'
-import { across, BLANK, CHANNELS, closer, isLong, kindOf, labels, lasting, marks, moved, nameOf, onBoard, ranged, stepping, tileOf, type Channel, type Drawn, type Scope, type View } from './view'
+import { isPart, PARTS } from './steps'
+import { across, BLANK, CHANNELS, choices, closer, drawnAs, isLong, kindOf, labels, moved, nameOf, onBoard, ranged, stepping, tileOf, type Channel, type Drawn, type Scope, type View } from './view'
 import { figuresIn, useWorkspace } from './workspace'
 
 /** KaTeX loads with the first maths that is shown. Where it does not load, the maths is there as it is written. */
 const Tex = lazy(() => import('./Math').then(({ Tex }) => ({ default: Tex }), () => ({ default: ({ source }: { source: string }) => <pre>{source}</pre> })))
 
-const MARKS: Record<Drawn, string> = { area: 'Area', line: 'Line', duration: 'Duration curve', bar: 'Bars', cells: 'Heat map', table: 'Table' }
+const MARKS: Record<Drawn, string> = { area: 'Area', line: 'Line', duration: 'Duration curve', bar: 'Bars', cells: 'Heat map', days: 'Hour by day', table: 'Table' }
 const WELLS: Record<Channel, string> = { x: 'Across', color: 'Colour', facet: 'Panels' }
 const HOWS: (readonly [How, string])[] = [['sum', 'Added up'], ['mean', 'Average'], ['max', 'Highest'], ['min', 'Lowest']]
 type Place = Channel | 'at' | How
@@ -71,7 +72,7 @@ function Explorer({ scope, view }: { scope: Scope; view: View }) {
         <Problems error={error} />
       ) : data ? (
         <Whole of={data} what="This chart" className={isPlaceholderData ? 'waiting' : undefined}>
-          <Drawing shown={data} labels={data.labels} pick={alone ? (one) => only(view.color!, one) : undefined} zoom={zoom} height={320} />
+          <Drawing shown={data} labels={data.labels} pick={alone ? (one) => only(view.color!, one) : undefined} zoom={isPart(stepping(view, scope, view.x!).on) ? undefined : zoom} height={320} />
           <Alike shown={data} cases={scope.cases} />
         </Whole>
       ) : (
@@ -134,12 +135,13 @@ function Wells({ scope, view }: { scope: Scope; view: View }) {
   const usual = (dim: string) => scope.entry.usual[dim]?.how ?? 'mean'
   const put = (dim: string, to: Place) => setView(moved(view, dim, to, scope))
   const together = scope.entry.dims.filter((dim) => dim in view.over && !CHANNELS.some((one) => view[one] === dim))
-  const titled = (channel: Channel) => (channel === 'color' && view.mark === 'cells' ? 'Down' : channel === 'x' && view.mark === 'duration' ? 'Sorted over' : WELLS[channel])
+  const titled = (channel: Channel) => (channel === 'color' && (view.mark === 'cells' || view.mark === 'days') ? 'Down' : channel === 'x' && view.mark === 'duration' ? 'Sorted over' : WELLS[channel])
   const chip = (dim: string, text = dim) => <Chip key={dim} dim={dim} text={text} scope={scope} view={view} put={(to) => put(dim, to)} />
   return (
     <div className="wells">
       {CHANNELS.map((channel) => (
         <Well key={channel} title={titled(channel)} drop={(dim) => put(dim, channel)}>
+          {channel === 'color' && view.mark === 'days' && <span className="note">hour of the day</span>}
           {view[channel] && [chip(view[channel]), <Steps key="steps" dim={view[channel]} scope={scope} view={view} />, ...(channel === 'x' ? view.sorted.map((dim) => chip(dim)) : [])]}
         </Well>
       ))}
@@ -154,7 +156,7 @@ function Wells({ scope, view }: { scope: Scope; view: View }) {
       <Well title="One at a time" drop={(dim) => put(dim, 'at')}>
         {Object.entries(view.at).map(([dim, one]) => chip(dim, `${dim} ${label(one)}`))}
       </Well>
-      <Segment of={marks(view, scope).map((mark) => [mark, MARKS[mark]] as const)} on={view.mark!} pick={(mark) => setView(mark === 'duration' ? lasting(view, scope) : { ...view, mark })} name="Draw as" />
+      <Segment of={choices(view, scope).map((mark) => [mark, MARKS[mark]] as const)} on={view.mark!} pick={(mark) => setView(drawnAs(view, mark, scope))} name="Draw as" />
     </div>
   )
 }
@@ -162,13 +164,14 @@ function Wells({ scope, view }: { scope: Scope; view: View }) {
 /** What a long scale on the chart is cut into, and what is drawn of each step. */
 function Steps({ dim, scope, view }: { dim: string; scope: Scope; view: View }) {
   const { setView } = useWorkspace()
-  const { on, of, room } = stepping(view, scope, dim)
+  const { on, of, room, whole } = stepping(view, scope, dim)
   if (of.length === 0 || !(isLong(scope, dim) || on)) return null
   const every = labels(scope, dim).length
   const chosen = view.every[dim]
-  const step = (one: string) => (Number(one) ? `${one} ${dim}s` : one)
-  const fits = `${on ? `Each ${step(on.every)}` : 'All'}, as it fits`
-  const steps: Options = [['', fits], ['1', `All ${every.toLocaleString('en')}`, every > room], ...of.map((one) => [one.every, `Each ${step(one.every)}`, one.points > room] as const)]
+  const step = (one: string) => PARTS[one]?.words ?? `Each ${Number(one) ? `${one} ${dim}s` : one}`
+  const auto = stepping({ ...view, every: {} }, scope, dim).on
+  const fits = `${auto ? step(auto.every) : 'All'}, as it fits`
+  const steps: Options = [['', fits], ...(whole ? [['1', `All ${every.toLocaleString('en')}`, every > room] as const] : []), ...of.map((one) => [one.every, step(one.every), one.points > room] as const)]
   const pick = (one: string) => {
     const { [dim]: _, ...others } = view.every
     setView({ ...view, every: one ? { ...others, [dim]: one } : others })
@@ -206,7 +209,7 @@ function Well({ title, drop, children }: { title: string; drop: (dim: string) =>
   return (
     <div className={over ? 'well over' : 'well'} role="group" aria-label={title} onDragOver={(event) => (event.preventDefault(), setOver(true))} onDragLeave={() => setOver(false)} onDrop={dropped}>
       <span>{title}</span>
-      {Array.isArray(children) ? (children.length ? children : <span>–</span>) : (children ?? <span>–</span>)}
+      {Children.toArray(children).length ? children : <span>–</span>}
     </div>
   )
 }
@@ -214,7 +217,7 @@ function Well({ title, drop, children }: { title: string; drop: (dim: string) =>
 /** A dimension, and the menu of what can be done with it. What its maths says of it is marked as usual. */
 function Chip({ dim, text, scope, view, put }: { dim: string; text: string; scope: Scope; view: View; put: (to: Place) => void }) {
   const usual = scope.entry.usual[dim]
-  const down = view.mark === 'cells'
+  const down = view.mark === 'cells' || view.mark === 'days'
   const now = CHANNELS.find((one) => view[one] === dim || (one === 'x' && across(view).includes(dim))) ?? view.over[dim] ?? 'at'
   const apart: [Place, string][] = [['x', view.mark === 'duration' ? 'Sorted' : 'Across the chart'], ['color', down ? 'Down the side' : 'In colours'], ['facet', 'A panel each']]
   const item = ([to, words]: readonly [string, string, ...unknown[]], close: () => void) => (
@@ -264,7 +267,7 @@ function Range({ dim, scope, view }: { dim: string; scope: Scope; view: View }) 
           Show all of it
         </button>
       ) : (
-        view.x === dim && (view.mark === 'line' || view.mark === 'area') && <span className="note hint">or drag over the chart</span>
+        view.x === dim && (view.mark === 'line' || view.mark === 'area') && !isPart(stepping(view, scope, dim).on) && <span className="note hint">or drag over the chart</span>
       )}
     </div>
   )

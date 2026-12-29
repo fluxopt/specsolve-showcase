@@ -6,7 +6,7 @@
  * need no rule of their own. A scale with more labels than a chart has room for is drawn in steps, such as days.
  */
 import type { Cell, Dimension, Entry, Filter, How, Tile } from './api'
-import { finer, stepsOf, within, type Step } from './steps'
+import { finer, isPart, partsOf, stepsOf, within, type Step } from './steps'
 
 /** A tile that says nothing yet. */
 export const BLANK: Tile = {
@@ -14,7 +14,8 @@ export const BLANK: Tile = {
   at: {}, range: {}, every: {}, over: {}, duration: null, axis: null, order: null, unit: '', description: '', place: { left: null, width: null, height: null },
 } // prettier-ignore
 
-export type Drawn = 'area' | 'line' | 'duration' | 'bar' | 'cells' | 'table'
+/** `duration` is the curve of what is sorted, and `days` has the hours of a day down and the days across. */
+export type Drawn = 'area' | 'line' | 'duration' | 'bar' | 'cells' | 'days' | 'table'
 export type Channel = 'x' | 'color' | 'facet'
 export const CHANNELS: Channel[] = ['x', 'color', 'facet']
 
@@ -29,7 +30,7 @@ export interface View {
   at: Record<string, string>
   /** How a dimension is put together: the whole of one that is not drawn, or each step of one that is. */
   over: Record<string, How>
-  /** The step a reader chose for a long scale, `1` being every label. One that is not here has the finest that fits. */
+  /** The step a reader chose for a long scale, `1` being every label, and `.hour` the hours of all days. One that is not here has the finest that fits. */
   every: Record<string, string>
 }
 
@@ -47,10 +48,11 @@ export interface Scope extends Kept {
 }
 
 const SCENARIO = 'scenario'
+const ORDER: Drawn[] = ['area', 'line', 'duration', 'bar', 'cells', 'days', 'table']
 const COLOURS = 8
 const PANELS = 4
 /** How many steps of a scale fit where, by the mark for what runs across. */
-const ROOM: Record<Drawn, number> = { area: 800, line: 800, duration: Infinity, cells: 370, table: 370, bar: 60 }
+const ROOM: Record<Drawn, number> = { area: 800, line: 800, duration: Infinity, cells: 370, days: 370, table: 370, bar: 60 }
 const DOWN = 60
 const APART = 12
 /** How many numbers the server draws at most. */
@@ -94,20 +96,31 @@ export const stacks = (view: View, { entry }: Scope) =>
 /** Whether *dim* is a scale so long that a reader looks at a part of it, or in steps. */
 export const isLong = (scope: Scope, dim: string) => isOrdered(scope, dim) && scope.dims[dim]!.labels.length > DOWN
 
-/** The steps a scale can be drawn in, and the one that *view* draws it in: the one chosen, or the finest there is room for. */
-export function stepping(view: View, scope: Scope, dim: string): { on: Step | null; of: Step[]; room: number } {
-  if (!isOrdered(scope, dim) || scope.dims[dim]!.swept || (view.mark === 'duration' && across(view).includes(dim))) return { on: null, of: [], room: MOST }
+/** Whether *dim* is a time of days that have hours. */
+const isDaily = (scope: Scope, dim: string | null) =>
+  dim !== null && scope.dims[dim]?.kind === 'time' && !scope.dims[dim].swept && stepsOf('time', labels(scope, dim)).some(({ every }) => every === 'day')
+
+/**
+ * The steps a scale can be drawn in, and the one that *view* draws it in: the one chosen, or the finest there is room for.
+ *
+ * `whole` is whether it can be drawn label by label. Where its hours run down, it cannot, and no step is less than a day.
+ */
+export function stepping(view: View, scope: Scope, dim: string): { on: Step | null; of: Step[]; room: number; whole: boolean } {
+  if (!isOrdered(scope, dim) || scope.dims[dim]!.swept || (view.mark === 'duration' && across(view).includes(dim))) return { on: null, of: [], room: MOST, whole: true }
   const some = labels(scope, dim)
-  const of = stepsOf(scope.dims[dim]!.kind, some)
+  const whole = view.mark !== 'days' || view.x !== dim
+  const steps = stepsOf(scope.dims[dim]!.kind, some).filter(({ every }) => whole || every !== 'hour')
+  const of = [...steps, ...partsOf(steps).filter(({ every }) => whole || every !== '.hour')]
   const drawn = (one: string | null) => (one === null || one === dim ? 1 : (stepping(view, scope, one).on?.points ?? labels(scope, one).length) || 1)
   const runs = view.x === dim
-  const apart = runs ? drawn(view.color) * drawn(view.facet) : 1
-  const most = runs ? ROOM[view.mark ?? 'line'] : view.facet === dim ? APART : view.mark === 'cells' || view.mark === 'table' ? DOWN : COLOURS
+  const apart = runs ? drawn(view.color) * drawn(view.facet) * (whole ? 1 : 24) : 1
+  const most = runs ? ROOM[view.mark ?? 'line'] / (whole ? 1 : drawn(view.facet)) : view.facet === dim ? APART : view.mark === 'cells' || view.mark === 'table' ? DOWN : COLOURS
   const chosen = view.every[dim]
   const room = Math.floor(MOST / apart)
-  if (chosen === '1') return { on: null, of, room }
-  const on = of.find((one) => one.every === chosen) ?? (some.length <= Math.min(most, room) ? null : (of.find((one) => one.points <= Math.min(most, room)) ?? of.at(-1) ?? null))
-  return { on, of, room }
+  if (chosen === '1') return { on: null, of, room, whole }
+  const fits = (points: number) => points <= Math.min(most, room)
+  const on = of.find((one) => one.every === chosen) ?? (whole && fits(some.length) ? null : (steps.find((one) => fits(one.points)) ?? steps.at(-1) ?? null))
+  return { on, of, room, whole }
 }
 
 /** The marks that say something true of *view*. */
@@ -119,8 +132,21 @@ export function marks(view: View, scope: Scope): Drawn[] {
     ...(lasts(scope, view.x) ? (['duration'] as const) : []),
     'bar',
     ...(view.color ? (['cells'] as const) : []),
+    ...(view.color === null && isDaily(scope, view.x) ? (['days'] as const) : []),
     'table',
   ]
+}
+
+/** The marks that a click can draw *view* as: those that say something true of it as it is, or once colour is free. */
+export const choices = (view: View, scope: Scope): Drawn[] => {
+  const [now, free] = [marks(view, scope), marks({ ...view, color: null }, scope)]
+  return ORDER.filter((mark) => now.includes(mark) || (mark === 'days' && free.includes(mark)))
+}
+
+/** *view* drawn as *mark*, which moves what is in its way: hours run down in place of a colour, which gets a panel each. */
+export function drawnAs(view: View, mark: Drawn, scope: Scope): View {
+  if (mark === 'duration') return settled(lasting(view, scope), scope)
+  return settled(mark === 'days' ? { ...view, mark, color: null, facet: view.facet ?? view.color } : { ...view, mark }, scope)
 }
 
 /** The label to hold *dim* at when nobody has said: a sweep's last, which all the others led to, or the first. */
@@ -179,7 +205,7 @@ export function settled(view: View, scope: Scope, just: string | null = null): V
   if (compared && !taken.has(SCENARIO)) {
     if (SCENARIO in view.at) held(SCENARIO)
     else if (next.x === null && entry.dims.length === 0) next.x = SCENARIO
-    else if (next.color === null) next.color = SCENARIO
+    else if (next.color === null && view.mark !== 'days') next.color = SCENARIO
     else next.facet = SCENARIO
   }
   if (next.x === null) {
@@ -198,11 +224,11 @@ export function settled(view: View, scope: Scope, just: string | null = null): V
   if (next.mark === null) {
     const long = isOrdered(scope, next.x) && labels(scope, next.x!).length > BARS
     next.mark = long ? fits[0]! : 'bar'
-  } else if (!fits.includes(next.mark)) next.mark = next.mark === 'area' && fits.includes('line') ? 'line' : 'bar'
+  } else if (!fits.includes(next.mark)) next.mark = next.mark === 'days' && next.color ? 'cells' : next.mark !== 'cells' && fits.includes('line') ? 'line' : 'bar'
   for (const dim of steps) {
     if (!(dim in view.every || dim in view.over)) continue
-    const { of, room } = stepping(next, scope, dim)
-    const points = view.every[dim] === '1' ? labels(scope, dim).length : of.find(({ every }) => every === view.every[dim])?.points
+    const { of, room, whole } = stepping(next, scope, dim)
+    const points = view.every[dim] === '1' ? whole && labels(scope, dim).length : of.find(({ every }) => every === view.every[dim])?.points
     if (of.length && points && points <= room) next.every[dim] = view.every[dim]!
     if (!stepping(next, scope, dim).on) delete next.over[dim]
   }
@@ -261,27 +287,36 @@ export function tileOf(view: View, scope: Scope, title = nameOf(view.show)): Til
     if (scope.entry.dims.includes(dim) && !(dim in at) && some.some((one) => labels(scope, dim).includes(one))) at[dim] = labels(scope, dim).map((one) => typed(scope, dim, one))
   const every: Tile['every'] = {}
   const range: Tile['range'] = {}
-  for (const dim of CHANNELS.map((one) => view[one])) {
+  const [x, color, facet] = CHANNELS.map((one) => {
+    const dim = view[one]
     const step = dim === null ? null : stepping(view, scope, dim).on
+    if (step && isPart(step)) return dim + step.every
     if (step) every[dim!] = Number(step.every) || step.every
-  }
+    return dim
+  }) as [string | null, string | null, string | null]
   for (const [dim, ends] of Object.entries(scope.range))
     if (scope.entry.dims.includes(dim) && !(dim in at)) range[dim] = scope.dims[dim]?.kind === 'number' ? [Number(ends[0]), Number(ends[1])] : ends
-  const mark = view.mark === 'bar' && view.color !== null && !stacks(view, scope) ? 'grouped' : (view.mark as Exclude<Drawn, 'duration'>)
-  const cells = view.mark === 'cells'
+  const mark = view.mark === 'bar' && view.color !== null && !stacks(view, scope) ? 'grouped' : (view.mark as Exclude<Drawn, 'duration' | 'days'>)
+  const [cells, days] = [view.mark === 'cells', view.mark === 'days']
   const sorted = view.mark === 'duration'
   return {
-    ...BLANK, title, show: kindOf(scope.entry) === 'dual' ? view.show : nameOf(view.show), mark: sorted ? 'line' : mark, duration: sorted ? across(view) : null, x: sorted ? null : view.x, y: cells ? view.color : null, color: cells ? null : view.color,
-    facet: view.facet, at, range, every, over: view.over,
+    ...BLANK, title, show: kindOf(scope.entry) === 'dual' ? view.show : nameOf(view.show), mark: sorted ? 'line' : days ? 'cells' : mark, duration: sorted ? across(view) : null, x: sorted ? null : x, y: cells ? color : days ? `${view.x}.hour` : null, color: cells ? null : color,
+    facet, at, range, every, over: view.over,
   } // prettier-ignore
 }
 
+/** The dimension that a column of a tile is of: itself, or the time that it names a part of. */
+const dimOf = (column: string | null) => column?.split('.')[0] ?? null
+
 /** A tile of a board as the explorer has it: the view, and the cases and the labels it is of. */
 export function viewOf(tile: Tile, filters: Filter[]): { view: View; cases: string[]; kept: Kept } {
-  const cells = tile.mark === 'cells'
+  const days = tile.mark === 'cells' && tile.x !== null && tile.y === `${dimOf(tile.x)}.hour`
+  const color = days ? null : tile.mark === 'cells' ? tile.y : tile.color
+  const every = Object.fromEntries(Object.entries(tile.every).map(([dim, one]) => [dim, String(one)]))
+  for (const column of [tile.x, color, tile.facet]) if (column?.includes('.')) every[dimOf(column)!] = column.slice(column.indexOf('.'))
   const view: View = {
-    show: tile.show!, mark: tile.duration ? 'duration' : tile.mark === 'grouped' ? 'bar' : (tile.mark as Drawn), x: tile.duration?.[0] ?? tile.x, color: cells ? tile.y : tile.color,
-    facet: tile.facet, sorted: tile.duration?.slice(1) ?? [], at: {}, over: tile.over, every: Object.fromEntries(Object.entries(tile.every).map(([dim, one]) => [dim, String(one)])),
+    show: tile.show!, mark: tile.duration ? 'duration' : days ? 'days' : tile.mark === 'grouped' ? 'bar' : (tile.mark as Drawn), x: tile.duration?.[0] ?? dimOf(tile.x), color: dimOf(color),
+    facet: dimOf(tile.facet), sorted: tile.duration?.slice(1) ?? [], at: {}, over: tile.over, every,
   } // prettier-ignore
   const drawn = [...across(view), view.color, view.facet]
   const kept: Record<string, Cell[]> = Object.fromEntries(filters.map(({ column, chosen, options }) => [column, chosen.length < options.length ? chosen : []]))
@@ -299,7 +334,7 @@ export function viewOf(tile: Tile, filters: Filter[]): { view: View; cases: stri
 /** *tile* without what a filter of the board decides, so that it follows the filter as the board's other tiles do. */
 export function onBoard(tile: Tile, filters: { column: string; pick: 'one' | 'many' }[]): Tile {
   const at = { ...tile.at }
-  const drawn = [tile.x, tile.y, tile.color, tile.facet, ...(tile.duration ?? [])]
+  const drawn = [...[tile.x, tile.y, tile.color, tile.facet].map(dimOf), ...(tile.duration ?? [])]
   for (const { column, pick } of filters)
     if (column in at && (pick === 'many' ? drawn.includes(column) : [at[column]].flat().length === 1)) delete at[column]
   return { ...tile, at }
@@ -313,7 +348,7 @@ export function viewIn(asked: URLSearchParams): { view: View | null; kept: Kept 
   const show = asked.get('show')
   if (!show) return { view: null, kept }
   const one = (name: string) => Object.fromEntries(group(name).map(([dim, some]) => [dim, some[0]!]))
-  const mark = ['area', 'line', 'duration', 'bar', 'cells', 'table'].find((name) => name === asked.get('mark')) as Drawn | undefined
+  const mark = ORDER.find((name) => name === asked.get('mark'))
   const over = Object.fromEntries(Object.entries(one('over')).filter(([, how]) => isHow(how))) as Record<string, How>
   return { view: { show, mark: mark ?? null, x: asked.get('x'), color: asked.get('color'), facet: asked.get('facet'), sorted: asked.getAll('sorted'), at: one('at'), over, every: one('every') }, kept }
 }

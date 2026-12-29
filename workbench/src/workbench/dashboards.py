@@ -76,8 +76,13 @@ def _columns(
 
 
 def _made(tile: Tile, schema: Mapping[str, pl.DataType]) -> Mapping[str, pl.DataType]:
-    """The columns that *tile* has once it is drawn: those of its entry, and how long each number lasts."""
-    return {**schema, 'duration': pl.Float64()} if tile.duration else schema
+    """The columns that *tile* has once it is drawn: those of its entry, the parts of a time, and how long a number lasts."""
+    parts = {column: aggregate.PARTS[_part(column)].dtype for column in tile.parts}
+    return {**schema, **parts, **({'duration': pl.Float64()} if tile.duration else {})}
+
+
+def _part(column: str) -> str:
+    return column.rpartition('.')[2]
 
 
 def _mismatch(tile: Tile, schema: Mapping[str, pl.DataType]) -> str | None:
@@ -107,7 +112,7 @@ def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str], we
     """
     if tile.show is None:
         return None
-    dims = [column for column in schema if column != 'value']
+    dims = _dims(schema)
     lasting = tile.duration or []
     for key, named in (
         ('at', tile.at), ('range', tile.range), ('every', tile.every), ('over', tile.over), ('duration', lasting),
@@ -123,14 +128,35 @@ def _unsettled(tile: Tile, schema: Mapping[str, pl.DataType], held: set[str], we
             f"duration: the labels of '{wrong[0]}' are names, and nothing says how long one lasts. "
             "Say so with 'weights' in project.yaml, or put it together with 'over'"
         )
+    if wrong := _parted(tile, schema):
+        return wrong
     held = held | {column for column, kept in tile.at.items() if len(_listed(kept)) == 1}
-    shown = {tile.x, tile.y, tile.color, tile.facet, *lasting} | tile.over.keys()
+    shown = {tile.x, tile.y, tile.color, tile.facet, *lasting, *tile.parts.values()} | tile.over.keys()
     if loose := [column for column in dims if column not in shown | held]:
         return (
             f"nothing says what to do with '{loose[0]}'. "
             "Draw it as x, color or facet, hold it at one label with 'at', or add it up with 'over'"
         )
     return None
+
+
+def _parted(tile: Tile, schema: Mapping[str, pl.DataType]) -> str | None:
+    """A channel that names a part of what is no time, or a part that a time has not."""
+    for channel in ('x', 'y', 'color', 'facet'):
+        column = getattr(tile, channel)
+        if (dim := tile.parts.get(column)) is None:
+            continue
+        if dim not in schema:
+            return f"{channel}: {tile.show} has no dimension '{column}'. It has: {', '.join(_dims(schema))}"
+        if _part(column) not in aggregate.PARTS:
+            return f"{channel}: '{dim}' has no part '{_part(column)}'. It has: {', '.join(aggregate.PARTS)}"
+        if not schema[dim].is_temporal():
+            return f"{channel}: '{dim}' is no time, so it has no {_part(column)}"
+    return None
+
+
+def _dims(schema: Mapping[str, pl.DataType]) -> list[str]:
+    return [column for column in schema if column != 'value']
 
 
 def _misjudged(tile: Tile, schema: Mapping[str, pl.DataType]) -> str | None:
@@ -368,6 +394,8 @@ def labelled(warehouse: Warehouse, column: str, present: list[Any]) -> list[Any]
     """
     if column == 'scenario':
         known = warehouse.order
+    elif (part := _part(column)) != column and part in aggregate.PARTS:
+        known = list(aggregate.PARTS[part].labels)
     else:
         try:
             rows = warehouse.query(f'select {sql.name(column)} as label from source.{sql.name(column)}')

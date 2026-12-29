@@ -194,6 +194,11 @@ class Tile(_File):
     figures of every scenario side by side, or ``differences``, what each of the
     others sets and does otherwise than the first.
 
+    A channel may name a part of a time, as ``snapshot.hour``, and also
+    ``weekday`` and ``month``. Its labels are then put together by it, all the
+    hours at six for one, or those of one step where ``every`` cuts the time on
+    another channel. That is an average too, or what ``over`` says of the time.
+
     ``duration`` makes the line a duration curve: the numbers of the dimensions
     it lists, sorted from the highest, over how long each lasts, which is the
     weight of its label.
@@ -241,7 +246,7 @@ class Tile(_File):
             raise ValueError(
                 "a duration curve is of one scenario. Name 'scenario' as color or facet, or hold it with 'at'"
             )
-        if twice := {self.color, self.facet, *self.over} & set(self.duration):
+        if twice := {self.color, self.facet, *self.over, *self.parts.values()} & set(self.duration):
             raise ValueError(f"'{min(twice)}' is sorted along 'duration', so it is on no channel and not in 'over'")
 
     @model_validator(mode='after')
@@ -257,6 +262,12 @@ class Tile(_File):
         if cut is not None and self.mark not in ('line', 'cells'):
             raise ValueError(f"axis: a bar and an area start at 0, so '{cut}' cuts them off. Draw a line instead")
         return self
+
+    @property
+    def parts(self) -> dict[str, str]:
+        """The time that each channel of an entry is of, where it names a part of one, as ``snapshot.hour``."""
+        named = [self.x, self.y, self.color, self.facet] if self.show else []
+        return {column: column.partition('.')[0] for column in named if column and '.' in column}
 
     @property
     def drawn(self) -> Self:
@@ -295,6 +306,11 @@ class Tile(_File):
         if twice := (self.over.keys() & channels) - self.every.keys():
             raise ValueError(
                 f"'{min(twice)}' is on a channel, so 'over' cannot put it together, unless 'every' cuts it into steps"
+            )
+        if whole := (set(self.parts.values()) & channels) - self.every.keys():
+            raise ValueError(
+                f"'{min(whole)}' is on a channel beside a part of it, "
+                f"so cut it into steps with 'every', as {{{min(whole)}: day}}"
             )
         if off := self.every.keys() - channels:
             raise ValueError(f"'every' cuts '{min(off)}' into steps to draw, so name it as x, y, color or facet")

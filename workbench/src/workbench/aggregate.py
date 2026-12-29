@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from functools import cached_property
 from math import prod
-from typing import Any
+from typing import Any, NamedTuple
 
 import polars as pl
 
@@ -31,6 +31,23 @@ from workbench.warehouse import SECONDS, Warehouse
 
 #: Every way to put labels together, in the order they are done, and the words for each.
 HOWS = {'sum': 'added up', 'mean': 'the average', 'max': 'the highest', 'min': 'the lowest'}
+
+
+class Part(NamedTuple):
+    """What a time has in common with others: in words, as SQL of the time, and every label there is, in order."""
+
+    words: str
+    of: str
+    dtype: pl.DataType
+    labels: Sequence[int | str]
+
+
+#: The parts of a time that a channel may name, as ``snapshot.hour``.
+PARTS = {
+    'hour': Part('hour of the day', 'hour({})', pl.Int64(), range(24)),
+    'weekday': Part('weekday', "strftime({}, '%a')", pl.String(), ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']),
+    'month': Part('month of the year', "strftime({}, '%b')", pl.String(), ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']),
+}  # fmt: skip
 
 #: Into how many parts a duration curve is cut, across and up. Of the points in one of them, a chart shows the last.
 FINE = 400
@@ -79,13 +96,15 @@ class _Entry:
     def __init__(self, warehouse: Warehouse, tile: Tile, kept: Mapping[str, Sequence[Any]]) -> None:
         self.warehouse, self.tile, self.slices = warehouse, tile, warehouse.slices
         self.at = {**kept, **{dim: some if isinstance(some, list) else [some] for dim, some in tile.at.items()}}
-        self.how = dict.fromkeys(tile.every, 'mean') | tile.over
+        self.parts = tile.parts
+        self.how = dict.fromkeys([*tile.every, *self.parts.values()], 'mean') | tile.over
         self.table = warehouse.named(tile.show)
         self.dims = [dim for dim in warehouse.columns(self.table) if dim not in ('run', 'value')]
         asked = ('scenario', *self.dims)
-        self.shown = [dim for dim in asked if dim in (tile.x, tile.y, tile.color, tile.facet)]
+        channels = (tile.x, tile.y, tile.color, tile.facet)
         self.lasting = tile.duration or []
-        self.moving = [dim for dim in asked if dim in (*self.shown, *self.how, *self.lasting)]
+        self.moving = [dim for dim in asked if dim in (*channels, *self.how, *self.lasting)]
+        self.shown = [*(dim for dim in asked if dim in channels), *self.parts]
         cases = warehouse.query(f'select scenario, run from scenarios{self._where(["scenario"])}')
         self.cases = dict(cases['run'].value_counts().iter_rows())
         self.natures = [warehouse.nature(run) for run in self.cases]
@@ -109,6 +128,7 @@ class _Entry:
         columns = [dim for dim in self.dims if dim == self.slices and dim not in self.moving]
         columns = ['scenario', 'run', *columns, *(dim for dim in self.moving if dim != 'scenario')]
         text, mind = self._picked(columns), self._cautions()
+        columns += self.parts
         for how in HOWS:
             now = [dim for dim in self.moving if self.how.get(dim) == how]
             if not now:
@@ -205,7 +225,12 @@ class _Entry:
         if self.price and self.weights:
             text = self._weighed(text, list(self.weights), ['run', *self.dims])
             value = ' / '.join(['value', *(f'nullif({_weight(dim)}, 0)' for dim in self.weights)])
-        return f'select {_list(columns)}, {value} as value from ({text})'
+        parts = ''.join(f'{self._part(column)} as {sql.name(column)}, ' for column in self.parts)
+        return f'select {_list(columns)}, {parts}{value} as value from ({text})'
+
+    def _part(self, column: str) -> str:
+        """What the label of a time has of *column*, such as ``snapshot.hour``, as SQL."""
+        return PARTS[column.rpartition('.')[2]].of.format(sql.name(self.parts[column]))
 
     def _level(self, text: str, columns: list[str], how: str, now: list[str]) -> tuple[str, list[str]]:
         """*text* with the labels of *now* put together, all of them or those of one step, and the columns it has left."""
@@ -332,8 +357,8 @@ class _Entry:
 
     def _left_out(self, text: str, columns: list[str]) -> list[str]:
         """Whether a mean is one of fewer than all, or a curve is shorter, because an entry has no row somewhere."""
-        dims = [one for one in columns if one not in ('scenario', 'run')]
-        stepped = any(self.how.get(dim) == 'sum' and dim in self.tile.every for dim in dims)
+        dims = [one for one in columns if one not in ('scenario', 'run', *self.parts)]
+        stepped = any(self.how.get(dim) == 'sum' for dim in self.tile.every)
         sliced = any(self.slices in self._columns(dim) for dim in dims if dim != self.slices)
         if stepped or sliced or not any(self.table in one.sparse for one in self.natures):
             return []
@@ -368,9 +393,23 @@ class _Entry:
                 found.append(
                     f'{self._name} is {usual.why}, so its average over {dim} is usually what is meant, and not a sum.'
                 )
-            if dim in self.tile.every and (cut := self._cut(dim)):
+            if parts := [column for column, of in self.parts.items() if of == dim]:
+                found += self._uneven(dim, parts)
+            elif dim in self.tile.every and (cut := self._cut(dim)):
                 found.append(f'{cut} not whole, so less is added up there.')
         return found
+
+    def _uneven(self, dim: str, parts: list[str]) -> list[str]:
+        """Whether some of *parts* have fewer labels of *dim* than others, as the hours that a cut day has not."""
+        step = [self._step(dim, sql.name(dim))] if dim in self.tile.every else []
+        labels = f'(select distinct {sql.name(dim)} from {self._labels(dim)}{self._where([dim])})'
+        rows = self.warehouse.query(
+            f'select count(*) as n from {labels} group by {", ".join([*step, *map(self._part, parts)])}'
+        )
+        if rows['n'].n_unique() < 2:
+            return []
+        words = ' and '.join(PARTS[one.rpartition('.')[2]].words for one in parts)
+        return [f'Not every {words} has as many labels of {dim}, so less is added up at some.']
 
     def _cut(self, dim: str) -> str:
         """Which steps at the ends have fewer labels than they would, had the dimension gone on."""
@@ -391,7 +430,9 @@ class _Entry:
         """What was done, in the order it was done, what the tile is of, and what that makes of its unit."""
         if not self.cases:
             return ''
-        put = sorted(self.how, key=lambda dim: (dim in self.tile.every, self.moving.index(dim)))
+        put = sorted(
+            self.how, key=lambda dim: (dim in (*self.tile.every, *self.parts.values()), self.moving.index(dim))
+        )
         done = [
             f'{words} over {_and([self._over(dim) for dim in put if self.how[dim] == how])}'
             for how, words in HOWS.items()
@@ -419,6 +460,10 @@ class _Entry:
         by = self.weights.get(dim) if self.how.get(dim) in ('sum', 'mean') else None
         if dim in self.lasting:
             by = self.warehouse.project.settings.weights.get(dim)
+        if parts := [one.rpartition('.')[2] for one, of in self.parts.items() if of == dim]:
+            step = f' of each {self.tile.every[dim]}' if dim in self.tile.every else ''
+            words = _and([one if step else PARTS[one].words for one in parts])
+            return f'each {words}{step}, counted by {by}' if by else f'each {words}{step}'
         if dim in self.tile.every:
             every = self.tile.every[dim]
             step = f'each {every}' if isinstance(every, str) else f'each {every} of {dim}'

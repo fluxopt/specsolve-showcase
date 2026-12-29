@@ -1,7 +1,7 @@
 /** Long scales cut into steps: which there are, how many each makes, and what a stretch of them is in labels. */
-import type { Cell, Dimension, Kind } from './api'
+import type { Cell, Dimension, Kind, Tile } from './api'
 
-/** A step as a tile names it: a period of time, or how many labels of a number go together. */
+/** A step as a tile names it: a period of time, how many labels of a number go together, or a part of a time as `.hour`. */
 export interface Step {
   every: string
   /** How many of them a scale has. */
@@ -29,6 +29,22 @@ export function stepsOf(kind: Kind, labels: string[]): Step[] {
     .filter(([, length]) => length > apart * 1.01 && length <= last - first)
     .map(([every, length]) => ({ every, points: Math.ceil((last - first + apart) / length) }))
 }
+
+/** The parts of a time that a tile can name, the period that has each of them once, and how many there are. */
+export const PARTS: Record<string, { words: string; within: string; points: number }> = {
+  '.hour': { words: 'Hour of the day', within: 'day', points: 24 },
+  '.weekday': { words: 'Weekday', within: 'week', points: 7 },
+  '.month': { words: 'Month of the year', within: 'year', points: 12 },
+}
+
+export const isPart = (step: Step | null) => step !== null && step.every in PARTS
+
+/** The parts that come again in a scale of *steps*. */
+export const partsOf = (steps: Step[]): Step[] =>
+  Object.entries(PARTS).flatMap(([every, { within, points }]) => (steps.some((one) => one.every === within) ? [{ every, points }] : []))
+
+/** What a label of *column* stands for: a step from there on, or `.hour`, which is a number that is written as a time. */
+export const stepOf = (tile: Tile, column: string) => (tile.show !== null && column.endsWith('.hour') ? '.hour' : tile.every[column])
 
 const kept = new WeakMap<Dimension, Map<string, string[]>>()
 

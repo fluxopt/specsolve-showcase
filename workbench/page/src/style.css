@@ -362,3 +362,4 @@ dialog h2 { font-size: 18px; overflow-wrap: anywhere; }
   .top, .left, .tabs, .boards, .away, .notice, .pop, .head :is(.btn, .seg), .tile header > :not(.title), .react-resizable-handle { display: none !important; }
   .tile { break-inside: avoid; }
 }
+.cells rect { shape-rendering: crispEdges; }

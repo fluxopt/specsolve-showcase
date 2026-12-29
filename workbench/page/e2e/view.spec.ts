@@ -1,8 +1,8 @@
 import { expect, test, type APIRequestContext } from '@playwright/test'
 
 import type { Dimension, Entry, How } from '../src/api'
-import { moment } from '../src/steps'
-import { arranged, asked, CHANNELS, closer, labels, lasting, marks, moved, ranged, settled, stepping, tileOf, viewIn, viewOf, type Scope, type View } from '../src/view'
+import { moment, stepOf } from '../src/steps'
+import { arranged, asked, CHANNELS, choices, closer, drawnAs, labels, lasting, marks, moved, onBoard, ranged, settled, stepping, tileOf, viewIn, viewOf, type Scope, type View } from '../src/view'
 import { params } from '../src/place'
 
 /** The same numbers on every run, so that a failure can be repeated. */
@@ -62,14 +62,15 @@ async function wander(request: APIRequestContext): Promise<{ wrong: string[]; ti
         const place = together ? 'over' : to
         const others = known.some((other) => other !== dim && !(other in before.over))
         if (others && placesOf(view, dim)[0] !== place) wrong.push(`${dim} did not go to ${to} from ${JSON.stringify(before)}`)
-        const mark = one([view.mark, ...marks(view, scope)])
-        view = settled(mark === 'duration' ? lasting(view, scope) : { ...view, mark }, scope)
+        const mark = one([view.mark!, ...choices(view, scope)])
+        view = drawnAs(view, mark, scope)
         look()
+        if (view.mark !== mark) wrong.push(`it is not drawn as ${mark}, but ${JSON.stringify(view)}`)
       }
       const some = [null, 'scenario', 'nonsense', ...Object.keys(dims)]
       const any = () => ({ [one(Object.keys(dims))]: one(['2045', 'winter', 'gas', 'nonsense']) })
       for (let step = 0; step < 30; step++) {
-        const [mark, how] = [one([null, 'area', 'line', 'duration', 'bar', 'cells', 'table'] as const), one(HOWS)]
+        const [mark, how] = [one([null, 'area', 'line', 'duration', 'bar', 'cells', 'days', 'table'] as const), one(HOWS)]
         view = settled({ show: entry.table, mark, x: one(some), color: one(some), facet: one(some), sorted: [one(Object.keys(dims)), one(Object.keys(dims))], at: { ...any(), ...any() }, over: { [one(Object.keys(dims))]: how }, every: { [one(['hour', 'day', 'year'])]: one(['1', '2', '6', 'day', '5']) } }, scope)
         look()
       }
@@ -221,6 +222,83 @@ test('what does not last is not sorted', () => {
   expect([long.sorted, every(long, YEAR)], 'a long scale is sorted hour by hour, and not in steps').toEqual([[], {}])
 })
 
+test('the hours of a day run down in place of a colour, which gets a panel each', () => {
+  const price = { ...YEAR, entry: entryOf('dual.balance', ['snapshot', 'bus'], 'mean') }
+  const days = drawnAs(arranged(price), 'days', price)
+  expect([days.mark, days.x, days.color, days.facet, days.over]).toEqual(['days', 'snapshot', null, 'scenario', { bus: 'mean' }])
+  expect(tileOf(days, price)).toMatchObject({ mark: 'cells', x: 'snapshot', y: 'snapshot.hour', color: null, facet: 'scenario', every: { snapshot: 'week' } })
+  const alone = { ...price, cases: ['base'] }
+  expect(every(drawnAs(arranged(alone), 'days', alone), alone), 'one panel has room for each day').toEqual({ snapshot: 'day' })
+  expect(drawnAs(arranged(YEAR), 'days', YEAR), 'the panels are taken, so technologies are looked at one by one').toMatchObject({ facet: 'scenario', at: { generator: 'solar' } })
+  const daily = (cases: string[]) => every(settled({ ...days, every: { snapshot: 'day' } }, { ...price, cases }), { ...price, cases })
+  expect([daily(['a', 'b']), daily(['a', 'b', 'c'])], '17,520 numbers can be asked for, and 26,280 cannot').toEqual([{ snapshot: 'day' }, { snapshot: 'week' }])
+  const single = { ...YEAR, cases: ['base'] }
+  expect(drawnAs(arranged(single), 'days', single), 'and beside each other where they are free').toMatchObject({ facet: 'generator', at: {} })
+  const beside = settled({ ...arranged(YEAR), color: 'scenario', facet: 'generator' }, YEAR)
+  expect(drawnAs(beside, 'days', YEAR), 'cases are compared before technologies are').toMatchObject({ mark: 'days', facet: 'scenario', at: { generator: 'solar' } })
+  expect(moved(days, 'bus', 'color', price), 'a region down the side makes it a plain heat map').toMatchObject({ mark: 'cells', color: 'bus' })
+})
+
+test('hours run down only where there are days that have some', () => {
+  expect(marks(settled({ ...arranged(YEAR), color: null, facet: 'scenario' }, YEAR), YEAR)).toContain('days')
+  expect(choices(arranged(YEAR), YEAR), 'a click makes room for it').toContain('days')
+  expect(choices(arranged(P), P), 'the hour of a typical day is a number').not.toContain('days')
+  const day = { ...YEAR, range: { snapshot: ['2030-06-01', '2030-06-01'] as [string, string] } }
+  expect(choices(arranged(day), day), 'one day is a column').not.toContain('days')
+  const weekly = { ...YEAR, dims: { ...DIMS, snapshot: { ...DIMS.snapshot!, labels: DIMS.snapshot!.labels.filter((_, at) => at % 168 === 0) } } }
+  expect(choices(arranged(weekly), weekly), 'and a week has no hours').not.toContain('days')
+  const solves = { ...YEAR, dims: { ...DIMS, snapshot: { ...DIMS.snapshot!, swept: true } } }
+  expect(choices(settled({ ...arranged(solves), x: 'snapshot' }, solves), solves), 'nor has a time that is solved one by one').not.toContain('days')
+  expect(settled({ ...arranged(weekly), mark: 'days', color: null }, weekly).mark, 'so an address that asks for it gets a line').toBe('line')
+})
+
+test('no step of the days across is less than a day', () => {
+  const quarters = { ...DIMS.snapshot!, labels: Array.from({ length: 96 * 8 }, (_, at) => new Date(Date.UTC(2030, 5, 1, 0, 15 * at)).toISOString().slice(0, 19)) }
+  const week = { ...YEAR, entry: entryOf('source.load', ['snapshot']), cases: ['base'], range: { snapshot: ['2030-06-01', '2030-06-07'] as [string, string] } }
+  for (const [scope, words] of [[week, '168 hours would fit'], [{ ...week, dims: { snapshot: quarters } }, 'an hour of quarters is a step']] as const) {
+    const view = drawnAs(arranged(scope), 'days', scope)
+    const { on, of, whole } = stepping(view, scope, 'snapshot')
+    expect([on?.every, of.map((one) => one.every), whole], words).toEqual(['day', ['day'], false])
+    for (const step of ['1', 'hour', '.hour']) expect(settled({ ...view, every: { snapshot: step } }, scope).every, `${step} is not taken`).toEqual({})
+  }
+  expect(tileOf(settled({ ...drawnAs(arranged(YEAR), 'days', YEAR), every: { snapshot: '.weekday' } }, YEAR), YEAR)).toMatchObject({ x: 'snapshot.weekday', y: 'snapshot.hour', every: {} })
+})
+
+test('a time is drawn by a part of it once a reader says so, and never by itself', () => {
+  const { on, of } = stepping(arranged(YEAR), YEAR, 'snapshot')
+  expect(of.map((one) => one.every), 'the months of one year come again in no other').toEqual(['day', 'week', 'month', 'quarter', '.hour', '.weekday'])
+  expect(on!.every).toBe('day')
+  const view = settled({ ...arranged(YEAR), every: { snapshot: '.hour' }, over: { bus: 'sum', snapshot: 'max' } }, YEAR)
+  expect(tileOf(view, YEAR)).toMatchObject({ mark: 'line', x: 'snapshot.hour', every: {}, over: { bus: 'sum', snapshot: 'max' } })
+  const many = { ...YEAR, cases: Array.from({ length: 20 }, (_, at) => `case ${at}`), entry: entryOf('primal.p', ['snapshot', 'bus']) }
+  const crowd = settled({ ...arranged(many), x: 'snapshot', color: 'bus', facet: 'scenario' }, many)
+  expect(every(crowd, many)).toEqual({ snapshot: 'month' })
+  const decade = { ...YEAR, dims: { ...DIMS, snapshot: { ...DIMS.snapshot!, labels: Array.from({ length: 3652 }, (_, at) => new Date(Date.UTC(2030, 0, 1 + at)).toISOString().slice(0, 19)) } } }
+  const coloured = settled({ ...arranged(decade), x: 'bus', color: 'snapshot', mark: 'bar' }, decade)
+  expect(tileOf(coloured, decade), 'though ten years are too many colours, and seven weekdays are not').toMatchObject({ color: 'snapshot', every: { snapshot: 'year' } })
+})
+
+test('a tile of parts comes back from its address and from its board', () => {
+  const [year, price] = [YEAR, { ...YEAR, entry: entryOf('dual.balance', ['snapshot', 'bus'], 'mean') }]
+  const some: [View, Scope][] = [
+    [drawnAs(arranged(price), 'days', price), price],
+    [settled({ ...drawnAs(arranged(price), 'days', price), every: { snapshot: '.weekday' } }, price), price],
+    [settled({ ...arranged(year), every: { snapshot: '.hour' } }, year), year],
+    [settled({ ...arranged(price), x: 'bus', color: 'snapshot', facet: 'scenario', mark: 'cells', every: { snapshot: '.hour' }, over: {} }, price), price],
+  ]
+  for (const [view, scope] of some) {
+    expect(viewIn(params(asked(view, scope, scope.cases))).view, 'the address').toEqual(view)
+    const back = viewOf(tileOf(view, scope), []).view
+    expect(tileOf(settled({ ...back, show: view.show }, scope), scope), 'the board').toEqual(tileOf(view, scope))
+  }
+  expect(onBoard({ ...tileOf(some[2]![0], year), at: { snapshot: ['a'], scenario: ['base'] } }, [{ column: 'snapshot', pick: 'many' }]).at, 'a filter of the time it is part of').toEqual({ scenario: ['base'] })
+})
+
+test('a column of a view that ends in .hour is a column like any other', () => {
+  const tile = tileOf(drawnAs(arranged(YEAR), 'days', YEAR), YEAR)
+  expect([stepOf(tile, 'snapshot.hour'), stepOf({ ...tile, show: null, view: 'v' }, 'snapshot.hour')]).toEqual(['.hour', undefined])
+})
+
 test('a range that is all of it is none', () => {
   expect(ranged(YEAR, 'snapshot', '2030-01-01', '2030-12-31').range).toEqual({})
   expect(ranged(YEAR, 'snapshot', '2030-01-01', '2030-12-30').range).toEqual({ snapshot: ['2030-01-01', '2030-12-30'] })
@@ -234,7 +312,7 @@ test('peaks do not stack, because they are at other times', () => {
 
 test('a scale has the steps that are longer than from one label to the next, and a sweep has none', () => {
   const view = arranged(YEAR)
-  expect(stepping(view, YEAR, 'snapshot').of.map((step) => step.every), 'an hour is a label').toEqual(['day', 'week', 'month', 'quarter'])
+  expect(stepping(view, YEAR, 'snapshot').of.map((step) => step.every), 'an hour is a label').toEqual(['day', 'week', 'month', 'quarter', '.hour', '.weekday'])
   const many = { ...P, dims: { ...DIMS, year: { ...DIMS.year!, labels: Array.from({ length: 30 }, (_, at) => 2020 + at) } } }
   expect(stepping(arranged(many), many, 'year').of, 'each year is a solve of its own').toEqual([])
 })
