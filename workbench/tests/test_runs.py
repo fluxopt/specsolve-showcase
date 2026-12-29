@@ -91,6 +91,19 @@ def test_data_the_spec_refuses_leaves_no_run(dispatch, tmp_path: Path, cost: str
     assert not folder.exists() or list(folder.iterdir()) == [], 'neither a run nor a half-written one is left'
 
 
+def test_a_sweep_with_bad_data_in_a_later_slice_leaves_no_run(pathway, tmp_path: Path):
+    """The periods before it solved, and a run of those alone would read as an optimal pathway."""
+    without_late_gas = """
+        select year, generator, 0.0 as value
+        from raw.build_cost
+        where year < 2040 or generator <> 'gas'
+        """
+    project, folder = pathway({'bindings/cost.sql': without_late_gas}), tmp_path / 'runs'
+    with pytest.raises(SpecsolveError, match='generator=gas'):
+        run(project, 'base', runs=folder)
+    assert list(folder.iterdir()) == [], 'neither a run nor a half-written one is left'
+
+
 def test_a_run_that_stopped_before_it_was_listed_is_solved_again(dispatch, tmp_path: Path):
     project = dispatch({})
     first, _ = run(project, 'base', runs=tmp_path / 'runs')
