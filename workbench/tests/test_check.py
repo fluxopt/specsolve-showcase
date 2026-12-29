@@ -36,6 +36,12 @@ def test_what_a_sweep_goes_along_has_a_unit_too(pathway, capsys):
     )
 
 
+@pytest.mark.parametrize('axis', ['[null, 5]', '[20, null]', '[20.5, 30]', '[-3, 0]'])
+def test_an_axis_that_a_line_can_have(pathway, capsys, axis: str):
+    board = f'title: M\ntiles: [{{title: T, view: headline, mark: line, x: scenario, y: cost, axis: {axis}}}]'
+    assert checked(pathway({'dashboards/mine.yaml': board}), capsys) == []
+
+
 def test_a_text_and_a_place_are_no_problem(pathway, capsys):
     tiles = '{text: "# Why", place: {left: 8}}, {title: T, view: headline, place: {left: 2, width: 10, height: 9}}'
     board = f'title: M\nfilters: {{scenario: many}}\ntiles: [{tiles}]'
@@ -90,6 +96,12 @@ def test_a_single_solve_with_dates_and_a_relation_has_no_problem(dispatch, capsy
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{text: ""}]'}, 'tiles.0.text: String should have at least 1 character', id='tile: an empty text'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{view: headline}]'}, 'tiles.0: a tile has a title, unless it is a text', id='tile: no title'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: headline, place: {left: 8, width: 6}}]'}, 'tiles.0.place: 8 columns on the left and 6 of its own are more than the 12 there are', id='tile: off the board'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: headline, mark: line, x: scenario, y: cost, axis: [5, 5]}]'}, 'tiles.0: axis: 5 is not below 5', id='tile: an axis of no length'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: headline, mark: bar, x: cost, y: scenario, axis: [20, null]}]'}, "tiles.0: axis: a bar and an area start at 0, so '20' cuts them off. Draw a line instead", id='tile: a bar without its foot'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: headline, mark: area, x: scenario, y: cost, axis: [null, -1]}]'}, "tiles.0: axis: a bar and an area start at 0, so '-1' cuts them off. Draw a line instead", id='tile: an area without its foot'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: headline, axis: [0, 5]}]'}, "tiles.0: a table has no 'axis'", id='tile: a table with an axis'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: headline, mark: line, x: scenario, y: cost, order: size}]'}, "tiles.0: a line has no 'order': only bars and cells can stand by their size", id='tile: a line in order of size'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: headline, mark: line, x: scenario, y: cost, axis: [.nan, 5]}]'}, 'Input should be a finite number', id='tile: an axis from nowhere'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: headline, place: {height: 0}}]'}, 'tiles.0.place.height: Input should be greater than or equal to 1', id='tile: no height'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, summary: totals}]'}, "tiles.0.summary: Input should be 'figures' or 'differences'", id='tile: no such summary'),
         pytest.param({'project.yaml': SETTINGS + 'reference: today'}, 'project.yaml: reference: scenarios/today.yaml does not exist', id='reference: no such scenario'),

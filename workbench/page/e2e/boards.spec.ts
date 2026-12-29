@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 
 /** A board is shaped with the pointer or the keyboard, and what it has become is in its file. */
@@ -42,7 +43,7 @@ async function board(page: Page, request: APIRequestContext, name: string, tiles
   await page.waitForLoadState('networkidle')
 }
 const filed = async (request: APIRequestContext, name: string) => {
-  const { tiles } = (await (await request.get(`/api/dashboards/${name}`)).json()) as { tiles: { title: string; text: string | null; place: object }[] }
+  const { tiles } = (await (await request.get(`/api/dashboards/${name}`)).json()) as { tiles: { title: string; text: string | null; place: object; axis: (number | null)[] | null; order: string | null }[] }
   return tiles
 }
 
@@ -268,6 +269,18 @@ test('a chart that is changed in the explorer stays where it is, and what is not
   await expect(unsaved(page)).toHaveCount(0)
 })
 
+for (const [what, mark, axis] of [['the same line', 'Line', [0, 50000]], ['bars', 'Bars', null]] as const)
+  test(`an axis that is set ${axis ? 'stays' : 'goes'} when the explorer makes ${what} of the tile`, async ({ page, request }) => {
+    const name = `axis-${mark.toLowerCase()}`
+    await board(page, request, name, [{ ...LINE, title: 'One', axis: [0, 50000] }])
+    await region(page, 'One').hover()
+    await region(page, 'One').getByRole('button', { name: 'Open' }).click()
+    await page.getByRole('button', { name: mark, exact: true }).click()
+    await page.getByRole('button', { name: 'Update “One”' }).click()
+    await expect(page).toHaveURL(new RegExp(`boards/${name}`))
+    expect((await filed(request, name))[0]!.axis).toEqual(axis)
+  })
+
 for (const width of [1280, 1000, 390])
   for (const [port, name] of [[8765, 'overview'], [8765, 'dispatch'], [8765, 'pathway'], [8766, 'overview'], [8766, 'year']] as const)
     test(`every tile of ${name} on ${port} is as high as its content at ${width} pixels`, async ({ page }) => {
@@ -283,6 +296,116 @@ for (const width of [1280, 1000, 390])
       )
       expect(spare.filter(([, below]) => below > 42), 'and none is higher than it has to be').toEqual([])
     })
+
+const look = async (page: Page, name: string) => {
+  await region(page, name).hover()
+  await page.getByRole('button', { name: `More for ${name}`, exact: true }).click()
+  return page.locator('.pop')
+}
+/** What is written at the ticks of an axis of the first chart that a tile has. */
+const ticks = (page: Page, name: string, side: 'x' | 'y') => region(page, name).locator('figure').first().locator(`svg [data-ts-key^="${side}-tick-label"]`).allTextContents()
+
+test('the axis of a line goes from where it is told to where it is told, and says what is beyond it', async ({ page, request }) => {
+  await board(page, request, 'axis', [{ ...LINE, title: 'One' }])
+  const chart = region(page, 'One').locator('figure svg').first()
+  await expect(chart.locator('circle[data-ts-key^="dot"]'), 'a dot for each year of each case').toHaveCount(8)
+  const pop = await look(page, 'One')
+  await pop.getByLabel('from').fill('20000')
+  await expect(region(page, 'One')).toContainText('1 number is beyond the axis. The table has all of them.')
+  await expect.poll(() => ticks(page, 'One', 'y'), 'the open end is the next round number').toEqual(['20K', '25K', '30K', '35K', '40K'])
+  await expect(chart.locator('[clip-path] path[stroke-width="2"]'), 'what is beyond is cut off from both lines').toHaveCount(2)
+  await expect(chart.locator('circle[data-ts-key^="dot"]'), 'and no dot is cut in half').toHaveCount(0)
+  await pop.getByLabel('to', { exact: true }).fill('36000')
+  await expect(region(page, 'One')).toContainText('3 numbers are beyond the axis')
+  await expect.poll(() => ticks(page, 'One', 'y'), 'an end that is set is not made round').toEqual(['20K', '25K', '30K', '35K'])
+  await pop.getByLabel('to', { exact: true }).fill('2e')
+  await expect(pop.getByRole('alert')).toHaveText('Write a number, or leave it empty.')
+  await pop.getByLabel('to', { exact: true }).fill('20000')
+  await expect(pop.getByRole('alert')).toHaveText('It has to start below its end.')
+  await expect(region(page, 'One'), 'and what is wrong is not drawn').toContainText('3 numbers are beyond the axis')
+  await pop.getByLabel('to', { exact: true }).fill('')
+  await page.keyboard.press('Escape')
+  await unsaved(page).click()
+  await page.keyboard.press('Control+z')
+  await expect(region(page, 'One'), 'all that was typed is one step').not.toContainText('beyond the axis')
+  await page.keyboard.press('Control+y')
+  await save(page)
+  expect((await filed(request, 'axis'))[0]!.axis).toEqual([20000, null])
+})
+
+test('bars keep their foot, and stand by their size', async ({ page, request }) => {
+  const total = { show: 'total', facet: 'scenario' }
+  await board(page, request, 'bars', [
+    { ...total, mark: 'bar', x: 'generator', at: { year: 2045 }, title: 'One' },
+    { ...total, mark: 'cells', x: 'year', y: 'generator', order: 'size', title: 'Two' },
+  ])
+  expect(await ticks(page, 'Two', 'y')).toEqual(['wind', 'solar', 'gas'])
+  const order = () => ticks(page, 'One', 'x')
+  expect(await order(), 'in the order of the model').toEqual(['solar', 'wind', 'gas'])
+  const pop = await look(page, 'One')
+  await pop.getByLabel('from').fill('10')
+  await expect(pop.getByRole('alert')).toHaveText('Bars and areas start at 0. Draw lines to look closer.')
+  await pop.getByLabel('Largest first').check()
+  await expect.poll(order).toEqual(['wind', 'solar', 'gas'])
+  await page.keyboard.press('Escape')
+  await save(page)
+  expect((await filed(request, 'bars'))[0]).toMatchObject({ order: 'size', axis: null })
+})
+
+test('the numbers of a tile are a file with every digit of them', async ({ page, request }) => {
+  await board(page, request, 'numbers', [{ ...LINE, title: 'CO₂, "all" of it' }])
+  const pop = await look(page, 'CO₂, "all" of it')
+  const [file] = await Promise.all([page.waitForEvent('download'), pop.getByRole('button', { name: 'Numbers as CSV' }).click()])
+  expect(file.suggestedFilename()).toBe('co2-all-of-it.csv')
+  const [head, ...rows] = readFileSync(await file.path(), 'utf8').split('\r\n')
+  expect(head).toBe('\ufeffscenario,year,value')
+  expect(rows, 'a line of its own for each, and one that ends the last').toHaveLength(9)
+  const cells = rows.slice(0, -1).map((row) => row.split(','))
+  const drawn = (await (await request.get('/api/dashboards/numbers?scenario=base&scenario=carbon_cap')).json()) as { tiles: { rows: Record<string, unknown>[] }[] }
+  expect(cells).toEqual(drawn.tiles[0]!.rows.map(({ scenario, year, value }) => [scenario, String(year), String(value)]))
+})
+
+test.describe('where nothing hovers', () => {
+  test.use({ hasTouch: true, isMobile: true })
+
+  test('a tile is a picture at twice its size, without the buttons that are always there', async ({ page, request }) => {
+    await board(page, request, 'picture')
+    const [, , width, height] = await box(page, 'One')
+    const pop = await look(page, 'One')
+    const [file] = await Promise.all([page.waitForEvent('download'), pop.getByRole('button', { name: 'Picture as PNG' }).click()])
+    expect(file.suggestedFilename()).toBe('one.png')
+    const png = readFileSync(await file.path())
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([2 * width!, 2 * height!])
+    const colours = await page.evaluate(async (data) => {
+      const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob())
+      const canvas = new OffscreenCanvas(picture.width, picture.height)
+      const brush = canvas.getContext('2d')!
+      brush.drawImage(picture, 0, 0)
+      const found = (x: number, y: number, w: number, h: number) => new Set(new Uint32Array(brush.getImageData(x, y, w, h).data.buffer)).size
+      return { head: found(picture.width * 0.4, 12, picture.width * 0.55, 60), chart: found(picture.width * 0.2, picture.height * 0.4, picture.width * 0.6, picture.height * 0.4) }
+    }, png.toString('base64'))
+    expect(colours.head, 'nothing is beside the title').toBe(1)
+    expect(colours.chart, 'and the lines are in it').toBeGreaterThan(10)
+  })
+})
+
+test('a board is printed on one sheet, all of it and nothing else', async ({ page, request }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await board(page, request, 'printed', ['One', 'Two', 'Three', 'Four', 'Five', 'Six'].map((title) => ({ ...LINE, title })))
+  await page.evaluate(() => (window.print = () => void (document.title = 'printed')))
+  await page.getByRole('button', { name: 'More for this board' }).click()
+  await page.getByRole('button', { name: 'Print, or save as PDF' }).click()
+  await expect(page).toHaveTitle('printed')
+  const sheets = (await page.pdf({ preferCSSPageSize: true })).toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g)
+  expect(sheets).toHaveLength(1)
+  await page.emulateMedia({ media: 'print', colorScheme: 'dark' })
+  for (const title of ['One', 'Six']) await expect(region(page, title).locator('figure svg')).toBeVisible()
+  for (const away of ['Search the model', 'Cases', 'Add', 'Undo']) await expect(page.getByText(away, { exact: true }).or(page.getByPlaceholder(away)).first(), `${away} is not for paper`).toBeHidden()
+  expect(await page.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor), 'paper is white').toMatch(/^rgb\(255, 255, 255\)$|^rgba\(0, 0, 0, 0\)$/)
+  await page.emulateMedia({ media: 'screen' })
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+  expect(await page.locator('head style').evaluateAll((all) => all.filter((one) => one.textContent!.includes('@page')).length), 'and the sheet is not left behind').toBe(0)
+})
 
 test('a phone has the tiles under each other in the order of the file, and nothing to drag', async ({ page, request }) => {
   await page.setViewportSize({ width: 390, height: 844 })

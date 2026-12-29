@@ -11,7 +11,7 @@ import { finer, stepsOf, within, type Step } from './steps'
 /** A tile that says nothing yet. */
 export const BLANK: Tile = {
   title: '', text: null, summary: null, view: null, show: null, mark: 'table', x: null, y: null, color: null, facet: null,
-  at: {}, range: {}, every: {}, over: {}, unit: '', description: '', place: { left: null, width: null, height: null },
+  at: {}, range: {}, every: {}, over: {}, axis: null, order: null, unit: '', description: '', place: { left: null, width: null, height: null },
 } // prettier-ignore
 
 export type Drawn = 'area' | 'line' | 'bar' | 'cells' | 'table'

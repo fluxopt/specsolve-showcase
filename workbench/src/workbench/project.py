@@ -144,6 +144,9 @@ class Settings(_File):
         return self.units.get(table if table.startswith('dual.') else table.partition('.')[2])
 
 
+Finite = Annotated[StrictFloat, Field(allow_inf_nan=False)]
+
+
 class Place(_File):
     """Where a tile is on its board, which is 12 columns wide.
 
@@ -191,6 +194,10 @@ class Tile(_File):
     figures of every scenario side by side, or ``differences``, what each of the
     others sets and does otherwise than the first.
 
+    ``axis`` sets the first and the last number of the axis, or of the colours
+    of ``cells``, with null for an end that the rows decide. ``order: size``
+    puts the names of bars and of cells from the largest to the smallest.
+
     With ``text``, it is what somebody wrote, in Markdown, and needs no title.
     ``place`` says where a tile of any kind is, and how large.
     """
@@ -209,9 +216,25 @@ class Tile(_File):
     range: dict[str, Annotated[list[Label], Field(min_length=2, max_length=2)]] = {}
     every: dict[str, Period | Annotated[StrictInt, Field(gt=1)]] = {}
     over: dict[str, Literal['sum', 'mean', 'max', 'min']] = {}
+    axis: Annotated[list[StrictInt | Finite | None], Field(min_length=2, max_length=2)] | None = None
+    order: Literal['size'] | None = None
     unit: str = ''
     description: str = ''
     place: Place = Field(default_factory=Place)
+
+    @model_validator(mode='after')
+    def _reaching(self) -> Self:
+        if self.axis is None:
+            return self
+        if self.mark == 'table':
+            raise ValueError("a table has no 'axis'")
+        low, high = self.axis
+        if low is not None and high is not None and low >= high:
+            raise ValueError(f'axis: {low} is not below {high}')
+        cut = low if low is not None and low > 0 else high if high is not None and high < 0 else None
+        if cut is not None and self.mark not in ('line', 'cells'):
+            raise ValueError(f"axis: a bar and an area start at 0, so '{cut}' cuts them off. Draw a line instead")
+        return self
 
     @property
     def drawn(self) -> Self:
@@ -236,6 +259,8 @@ class Tile(_File):
             more = self.model_dump(exclude_defaults=True).keys() - {'title', 'description', 'place', made}
             if more:
                 raise ValueError(f"a {made} is laid out by the page, so leave '{min(more)}' out")
+        if self.order and self.mark not in ('bar', 'grouped', 'cells'):
+            raise ValueError(f"a {self.mark} has no 'order': only bars and cells can stand by their size")
         if self.show is None and (self.at or self.over or self.range or self.every):
             raise ValueError("'at', 'range', 'every' and 'over' go with 'show'. Narrow a view in its query")
         if self.show is not None and getattr(self, self._implied) is not None:

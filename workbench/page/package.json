@@ -18,6 +18,7 @@
     "katex": "^0.19.4",
     "marked": "^18.4.5",
     "mathspec-editor": "github:fluxopt/mathspec-editor#c7406722545621f8f1a07931ebbaa8f421f2d79a",
+    "modern-screenshot": "^4.7.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-grid-layout": "^3.1.0"

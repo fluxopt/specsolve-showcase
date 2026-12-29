@@ -72,9 +72,13 @@ A board is shaped where it stands. Drag a tile by its head and resize it by its
 corner, or do both from the keyboard: on the grip of a tile, the arrow keys move it
 and with Shift they resize it. A chart takes the size of its tile. *Add* puts a text
 in Markdown, the key figures or the differences on the board. The menu of a tile
-doubles, describes or removes it. *Undo* takes back every step, and nothing is in the
-file until it is saved. A phone has the tiles under each other, in the order of the
-file.
+doubles, describes or removes it, and sets the ends of its axis, its unit, and whether
+the largest comes first. *Undo* takes back every step, and nothing is in the file until
+it is saved. A phone has the tiles under each other, in the order of the file.
+
+The same menu gives the numbers of a tile as CSV, with every digit they have, and the
+tile as a PNG for a slide. The menu of the board prints all of it on one sheet, which
+the browser also saves as a PDF.
 
 *Try levers* solves a scenario with its levers moved. The answer joins the cases,
 and can be kept as a scenario file. The address of the page has all that is on
@@ -209,6 +213,10 @@ tiles:
   and one that is resized is one line that is changed.
 - `mark` is `table`, `bar`, `grouped`, `line`, `area` or `cells`. `bar` stacks
   what `color` tells apart, and `grouped` puts it side by side.
+- `axis: [0, 40000]` sets where the axis of the number starts and ends, or the colours of
+  `cells`, and `axis: [null, 40000]` one end alone. The page says how many numbers are
+  beyond it. Bars and areas start at 0, so an axis that cuts them off there is refused.
+- `order: size` puts the names of bars and cells from the largest to the smallest.
 - `color` tells series apart, and `facet` repeats the chart per label. In
   `cells`, `color` is the number.
 - A filter narrows every tile that has its column, to `one` label or to `many`.
@@ -320,7 +328,7 @@ names a column the model no longer has is found before anything is solved.
 
 - the bindings return the rows the solve job in [`../src`](../src/showcase/scenarios.py)
   builds in Python, for its four scenarios, and the spec is the same;
-- 69 mistakes in a project folder are each named by their file, before a solve;
+- 75 mistakes in a project folder are each named by their file, before a solve;
 - what a tile puts together is what a plain loop over the archive's rows makes of it,
   for 240 tiles drawn at random over six kinds of entry;
 - what moves between two scenarios is the number that its own chart draws;

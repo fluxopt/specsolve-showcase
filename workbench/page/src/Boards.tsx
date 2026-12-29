@@ -7,6 +7,7 @@ import { Unsolved } from './Explore'
 import { label } from './format'
 import { Kept, Menu, Pick, Problems } from './parts'
 import { go, link, said } from './place'
+import { printPage } from './save'
 import { Tiles } from './Tiles'
 import { BLANK } from './view'
 import { useWorkspace } from './workspace'
@@ -82,6 +83,9 @@ function Board({ name }: { name: string }) {
               <button onClick={() => (close(), add({ title: 'What makes the difference', summary: 'differences' }))}>What makes the difference</button>
             </>
           )}
+        </Menu>
+        <Menu button="⋯" className="btn" name="More for this board">
+          {(close) => <button onClick={() => (close(), printPage(document.querySelector('.board-page')!))}>Print, or save as PDF</button>}
         </Menu>
       </div>
       <Filters filters={data.filters} />

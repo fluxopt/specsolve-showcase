@@ -292,8 +292,13 @@ function Pinning({ scope, view }: { scope: Scope; view: View }) {
   const pin = usePin()
   const save = useSaveBoard()
   const title = scope.entry.description || nameOf(view.show)
+  /** Where the tile was that it takes the place of, and how it looked, if it is still the same kind of chart. */
+  const looks = (like: Tile = BLANK) => ({
+    place: like.place,
+    ...(like.mark === tileOf(view, scope, '').mark && { axis: like.axis, order: like.order }),
+  })
   const tile = (filters: Parameters<typeof onBoard>[1], like?: Tile) =>
-    onBoard({ ...tileOf(view, scope, like?.title ?? sentence(title)), unit: scope.entry.unit === null ? (like?.unit ?? '') : '', description: like?.description ?? '', place: like?.place ?? BLANK.place }, filters)
+    onBoard({ ...tileOf(view, scope, like?.title ?? sentence(title)), ...looks(like), unit: scope.entry.unit === null ? (like?.unit ?? '') : '', description: like?.description ?? '' }, filters)
   const add = (name: string, index: number | null = null) =>
     pin.mutate({ name, at: index, of: (found) => tile(found.filters, index === null ? undefined : found.tiles[index]) }, { onSuccess: () => go(link('boards', name)) })
   const create = (words: string) => {

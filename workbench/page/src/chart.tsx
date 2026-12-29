@@ -82,6 +82,8 @@ interface Frame {
   down: Cell[]
   low: number
   high: number
+  /** How many numbers, or how many bars of several, the axis of the tile leaves out in part. */
+  beyond: number
   /** The labels of the colour that the rows have, in order. */
   kinds: Cell[]
   /** The colour of one of them, by its place among all there are. */
@@ -97,11 +99,17 @@ const isBar = (tile: Tile) => tile.mark === 'bar' || tile.mark === 'grouped'
 const measure = (tile: Tile, columns: Table['columns']) =>
   tile.mark === 'cells' ? tile.color! : isBar(tile) && columns[tile.y!] !== 'number' ? tile.x! : tile.y!
 
-/** The names of *column* that come to the most, the largest first, where there are more than fit; or `null`. */
-function largest(rows: Row[], column: string, value: string): Cell[] | null {
+/** The names of *column*, the one that comes to the most first. */
+function largest(rows: Row[], column: string, value: string): Cell[] {
   const sizes = new Map<Cell, number>()
   for (const row of rows) sizes.set(row[column] ?? null, (sizes.get(row[column] ?? null) ?? 0) + Math.abs(row[value] as number))
-  return sizes.size > NAMES ? [...sizes].sort(([, a], [, b]) => b - a).slice(0, NAMES).map(([name]) => name) : null
+  return [...sizes].sort(([, a], [, b]) => b - a).map(([name]) => name)
+}
+
+/** Where the numbers start and end: as the tile says, and where it leaves an end open, as the rows have it, if that is on the right side of the other. */
+function ends({ axis }: Tile, low: number, high: number): [number, number] {
+  const [from, to] = axis ?? [null, null]
+  return [from ?? (to === null || low < to ? low : to - Math.abs(to || 1)), to ?? (from === null || high > from ? high : from + Math.abs(from || 1))]
 }
 
 function framed(tile: Tile, columns: Table['columns'], every: Row[], labels: Labels, named: Record<string, string> | undefined): { frame: Frame; rows: Row[] } {
@@ -109,8 +117,10 @@ function framed(tile: Tile, columns: Table['columns'], every: Row[], labels: Lab
   const value = measure(tile, columns)
   const along = sideways ? tile.y! : tile.x!
   const names = tile.mark === 'cells' ? tile.y! : along
-  const cut = (isBar(tile) || tile.mark === 'cells') && columns[names] === 'text' ? largest(every, names, value) : null
-  const rows = cut ? every.filter((row) => cut.includes(row[names] ?? null)) : every
+  const sized = isBar(tile) || tile.mark === 'cells' ? largest(every, names, value) : []
+  const crowded = columns[names] === 'text' && sized.length > NAMES
+  const listed = crowded || tile.order === 'size' ? sized.slice(0, crowded ? NAMES : undefined) : null
+  const rows = crowded ? every.filter((row) => listed!.includes(row[names] ?? null)) : every
   const totals = new Map<string, number>()
   for (const row of rows) {
     const amount = row[value] as number
@@ -118,8 +128,9 @@ function framed(tile: Tile, columns: Table['columns'], every: Row[], labels: Lab
     const bar = stacked ? `${row[along]}|${tile.facet && row[tile.facet]}|${amount < 0}` : String(totals.size)
     totals.set(bar, (totals.get(bar) ?? 0) + amount)
   }
-  const [low, high] = [Math.min(0, ...totals.values()), Math.max(0, ...totals.values())]
-  const noise = Math.max(high, -low) * NOISE
+  const [least, most] = [Math.min(0, ...totals.values()), Math.max(0, ...totals.values())]
+  const noise = Math.max(most, -least) * NOISE
+  const [low, high] = ends(tile, -least < noise ? 0 : least, most < noise ? 0 : most)
   const coloured = tile.color !== null && tile.mark !== 'cells'
   const kinds = coloured ? (labels[tile.color!] ?? distinct(every, tile.color)).map(String) : []
   const frame = {
@@ -128,11 +139,12 @@ function framed(tile: Tile, columns: Table['columns'], every: Row[], labels: Lab
     value,
     along,
     sideways,
-    steps: cut && names === along ? cut : sideways && along !== 'scenario' ? distinct(rows, along) : ordered(rows, along, labels),
-    of: cut ? distinct(every, names).length : null,
-    down: tile.mark !== 'cells' ? [] : (cut ?? ordered(rows, tile.y!, labels)),
-    low: -low < noise ? 0 : low,
-    high: high < noise ? 0 : high,
+    steps: listed && names === along ? listed : sideways && along !== 'scenario' ? distinct(rows, along) : ordered(rows, along, labels),
+    of: crowded ? sized.length : null,
+    down: tile.mark !== 'cells' ? [] : (listed ?? ordered(rows, tile.y!, labels)),
+    low,
+    high,
+    beyond: [...totals.values()].filter((amount) => amount < low - noise || amount > high + noise).length,
     kinds: coloured ? ordered(rows, tile.color!, labels) : [],
     colour: coloured ? painted(kinds, named) : () => paint('blue'),
   }
@@ -185,6 +197,7 @@ function define(frame: Frame, rows: Row[], plot: Plot) {
     },
     tooltip: { use: tooltip, content },
     svgAnimation: { duration: 250, easing: 'ease-in-out' as const },
+    clip: frame.beyond > 0,
   }
   const band = (labels: Cell[], most: number, column = along) => ({
     scale: scaleBand<string>()
@@ -195,6 +208,13 @@ function define(frame: Frame, rows: Row[], plot: Plot) {
   const baseline = { stroke: 'var(--field)' }
   const gap = { stroke: 'var(--bg)', strokeWidth: 2 }
   const axis = { label: tile.unit || (tile.show === null ? value : undefined), ticks: { format: tick } }
+
+  /** The axis of the number, out to a round one but for an end that the tile sets. */
+  const amounts = (from: number, to: number) => {
+    const [first, last] = scaleLinear().domain([from, to]).nice(5).domain() as [number, number]
+    const scale = scaleLinear().domain(tile.axis ? [tile.axis[0] ?? first, tile.axis[1] ?? last] : [from, to])
+    return { scale, nice: tile.axis === null, grid: true, axis }
+  }
 
   if (tile.mark === 'cells')
     return defineChart({
@@ -207,18 +227,18 @@ function define(frame: Frame, rows: Row[], plot: Plot) {
   if (sideways) {
     const single = tile.color === null
     const apart = tile.mark === 'grouped'
-    const top = high * (single ? 1.18 : 1)
+    const top = high * (single && (tile.axis?.[1] ?? null) === null ? 1.18 : 1)
     const bars = barX(rows, { x: amount, y: step, color: series, z: series, key, ...gap, maxThickness: 24, radius: round(!apart), ...side })
     const tips = decorative(text(single ? rows : [], { x: amount, y: step, text: (row) => quantity(amount(row)), anchor: 'start', dx: 6, fill: 'var(--ink)', fontSize: 12 }))
     return defineChart({
       marks: [bars, tips, ruleX([0], baseline)],
-      scales: { x: { scale: scaleLinear().domain([low, top]), nice: true, grid: true, axis }, y: band(steps, 40) },
+      scales: { x: amounts(low, top), y: band(steps, 40) },
       focus: 'group-y',
       ...common,
     })
   }
 
-  const y = { scale: scaleLinear().domain([low, high]), nice: true, grid: true, axis }
+  const y = amounts(low, high)
   if (isBar(tile))
     return defineChart({
       marks: [barY(rows, { x: step, y: amount, color: series, z: series, key, ...gap, maxThickness: 40, radius: round(tile.mark === 'bar'), ...side }), ruleY([0], baseline)],
@@ -227,10 +247,12 @@ function define(frame: Frame, rows: Row[], plot: Plot) {
       ...common,
     })
 
+  /** A plot that cuts what is beyond it would cut the dots at its sides in half. */
+  const dotted = tile.mark === 'line' && (steps.length === 1 || (steps.length <= 12 && frame.beyond === 0))
   const lines = <X extends string | number | Date>(position: (row: Row) => X) => [
     areaY(tile.mark === 'area' ? rows : [], { x: position, y: amount, color: series, key, fillOpacity: 0.9, stroke: 'var(--bg)', strokeWidth: steps.length > 100 ? 0.5 : 1.5 }),
     lineY(tile.mark === 'line' ? rows : [], { x: position, y: amount, color: series, key, strokeWidth: 2 }),
-    dot(tile.mark === 'line' && steps.length <= 12 ? rows : [], { x: position, y: amount, color: series, key, r: 4, ...gap }),
+    dot(dotted ? rows : [], { x: position, y: amount, color: series, key, r: 4, ...gap }),
   ]
   const probe = { id: 'plot', resolve: ({ chart }: { chart: Plot }) => ((plot.x = chart.x), (plot.width = chart.width), {}) }
   const rest = { focus: 'group-x', maxFocusDistance: Number.POSITIVE_INFINITY, controls: [probe], ...common } as const
@@ -245,7 +267,7 @@ function define(frame: Frame, rows: Row[], plot: Plot) {
 }
 
 /** Where *amount* stands between the lowest and the highest of its tile, from 0 to 1. */
-const share = ({ low, high }: Frame, amount: number) => (high === low ? 0 : (amount - low) / (high - low))
+const share = ({ low, high }: Frame, amount: number) => (high === low ? 0 : Math.min(Math.max((amount - low) / (high - low), 0), 1))
 
 /** The ramp as a colour scale, which the library takes as one because it can be copied. */
 const shades = (frame: Frame): ConfiguredColorScaleLike<number, string> =>
@@ -316,6 +338,11 @@ export function TileChart({ tile: given, table, labels, height: tall, fills, pic
         }
       </Panels>
       {frame.of !== null && <p className="note">The {NAMES} largest of {frame.of} are drawn. The table has them all.</p>}
+      {frame.beyond > 0 && (
+        <p className="note mind">
+          {frame.beyond} {frame.beyond === 1 ? 'number is' : 'numbers are'} beyond the {tile.mark === 'cells' ? 'colours' : 'axis'}. The table has all of them.
+        </p>
+      )}
       {left > 0 && <p className="note">{left} rows have no finite number, and are in the table alone.</p>}
     </>
   )

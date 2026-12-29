@@ -7,8 +7,9 @@ import 'react-grid-layout/css/styles.css'
 import { another, type Dashboard, type Placed, type Shown, type Tile } from './api'
 import { Drawing } from './Explore'
 import { COLUMNS, GAP, laid, nudged, pixelsOf, ROW, ROWS, rowsFor, settled, spoken } from './grid'
-import { Menu, Segment, useSize, Whole } from './parts'
+import { Menu, Problems, Segment, useSize, Whole } from './parts'
 import { go, link } from './place'
+import { saveNumbers, savePicture } from './save'
 import { keep as query } from './Sql'
 import { Differences, KeyFigures } from './Summary'
 import { asked, nameOf, viewOf } from './view'
@@ -124,6 +125,7 @@ function TileCard({ placed: { id, was, of, tile }, board, name, need, fresh, cha
   const [as, setAs] = useState<'chart' | 'table'>('chart')
   const [writing, write] = useState(fresh && tile.text !== null)
   const [described, describe] = useState(false)
+  const [failure, failed] = useState<unknown>(null)
   const shown = useMemo(() => ({ ...(of === null ? null : board.tiles[of]), ...tile }) as Shown, [board, of, tile])
   const words = called(tile)
   const own = tile.place.height !== null
@@ -168,9 +170,12 @@ function TileCard({ placed: { id, was, of, tile }, board, name, need, fresh, cha
               <button onClick={() => (close(), copy())}>Duplicate</button>
               {tile.text === null && tile.description === '' && <button onClick={() => (close(), describe(true))}>Describe</button>}
               {own && <button onClick={() => (close(), change({ place: { ...tile.place, height: null } }))}>As high as its content</button>}
+              {'rows' in shown && <button onClick={() => (close(), saveNumbers(words, shown))}>Numbers as CSV</button>}
+              <button onClick={() => (close(), failed(null), void savePicture(words, card.current!).catch(failed))}>Picture as PNG</button>
               <button disabled={!remove} title={remove ? undefined : 'A board keeps its last tile'} onClick={() => (close(), remove!())}>
                 Remove
               </button>
+              {'rows' in shown && tile.mark !== 'table' && <Look tile={tile} known={shown.measured ?? ''} change={change} />}
             </>
           )}
         </Menu>
@@ -186,6 +191,7 @@ function TileCard({ placed: { id, was, of, tile }, board, name, need, fresh, cha
           onBlur={() => describe(false)}
         />
       )}
+      {failure !== null && <Problems error={failure} />}
       <div className="body">
         <Whole of={shown} what="This tile" className="inside">
           {tile.text !== null ? (
@@ -218,6 +224,50 @@ function TileCard({ placed: { id, was, of, tile }, board, name, need, fresh, cha
         </Whole>
       </div>
     </section>
+  )
+}
+
+/** An end of an axis as it is typed: nothing for one that the rows decide, or `undefined` for what is no number. */
+const typed = (text: string) => (text.trim() === '' ? null : Number.isFinite(Number(text)) ? Number(text) : undefined)
+
+/** How a chart is drawn beyond what it is of. Each is there at once, as soon as it makes sense. */
+function Look({ tile, known, change }: { tile: Tile; /** The unit that the spec gives it. */ known: string; change: Carded['change'] }) {
+  const [ends, setEnds] = useState(() => (tile.axis ?? [null, null]).map((end) => (end === null ? '' : String(end))) as [string, string])
+  const [wrong, setWrong] = useState('')
+  const put = (at: 0 | 1, text: string) => {
+    const now = ends.with(at, text) as [string, string]
+    setEnds(now)
+    const [from, to] = now.map(typed)
+    const stands = tile.mark !== 'line' && tile.mark !== 'cells'
+    const why =
+      from === undefined || to === undefined ? 'Write a number, or leave it empty.'
+      : from !== null && to !== null && from >= to ? 'It has to start below its end.'
+      : stands && ((from ?? 0) > 0 || (to ?? 0) < 0) ? 'Bars and areas start at 0. Draw lines to look closer.'
+      : '' // prettier-ignore
+    setWrong(why)
+    if (!why) change({ axis: from === null && to === null ? null : [from!, to!] }, 'axis')
+  }
+  return (
+    <div className="look">
+      <fieldset>
+        <legend>{tile.mark === 'cells' ? 'Colours' : 'Axis'}</legend>
+        <label>
+          from <input inputMode="decimal" placeholder="auto" value={ends[0]} onChange={(event) => put(0, event.target.value)} />
+        </label>
+        <label>
+          to <input inputMode="decimal" placeholder="auto" value={ends[1]} onChange={(event) => put(1, event.target.value)} />
+        </label>
+        {wrong && <p role="alert">{wrong}</p>}
+      </fieldset>
+      {(tile.mark === 'bar' || tile.mark === 'grouped' || tile.mark === 'cells') && (
+        <label>
+          <input type="checkbox" checked={tile.order === 'size'} onChange={(event) => change({ order: event.target.checked ? 'size' : null })} /> Largest first
+        </label>
+      )}
+      <label>
+        Unit <input value={tile.unit} placeholder={known || 'none'} onChange={(event) => change({ unit: event.target.value }, 'unit')} />
+      </label>
+    </div>
   )
 }
 

@@ -95,6 +95,14 @@ def test_a_tile_that_is_moved_or_made_larger_changes_a_line_of_its_own(mine):
     assert changed(mine) == [], 'where it was before, the line is gone'
 
 
+def test_an_axis_and_an_order_are_written_as_somebody_would(mine):
+    cost, emissions = kept(mine)
+    look = {'mark': 'grouped', 'axis': [None, 40_000], 'order': 'size'}
+    save(mine, [cost, saving.Placed(was=1, tile=emissions.tile.model_copy(update=look))])
+    assert changed(mine)[-2:] == ['+     axis: [null, 40000]', '+     order: size']
+    assert kept(mine)[1].tile.axis == [None, 40_000]
+
+
 WRITTEN = [
     pytest.param('One line', '+   - text: One line', id='one line'),
     pytest.param('# Why\n\nA *cap* binds: 10 t.\n- so what\n', '+   - text: |', id='several lines'),
