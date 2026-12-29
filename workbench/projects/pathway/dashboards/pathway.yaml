@@ -1,0 +1,40 @@
+title: Pathway
+description: What each scenario builds, costs and emits from 2030 to 2045.
+filters: {scenario: many}
+tiles:
+  - title: Cost over the pathway
+    view: headline
+    mark: bar
+    x: cost
+    y: scenario
+  - title: Emissions
+    view: emissions_path
+    mark: line
+    x: year
+    y: emissions
+    color: scenario
+    unit: tonnes a year
+  - title: Standing capacity
+    view: capacity
+    mark: bar
+    x: year
+    y: mw
+    color: generator
+    facet: scenario
+    unit: MW
+  - title: Fuel bill
+    view: fuel_bill
+    mark: line
+    x: year
+    y: fuel_cost
+    color: scenario
+  - title: Carbon price
+    description: What one more tonne would save. Zero where no cap binds.
+    view: emissions_path
+    mark: line
+    x: year
+    y: carbon_price
+    color: scenario
+    unit: per tonne
+  - title: Every number of the overview
+    view: headline

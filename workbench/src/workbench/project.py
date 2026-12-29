@@ -7,23 +7,39 @@
     bindings/*         one query per name the spec declares, .sql or .py
     scenarios/*.yaml   levers and patches, by name
     views/*.sql        queries over the runs
+    dashboards/*.yaml  views as tables and charts
 
 Everything here is a text file or a table, so the folder is what a team versions.
 """
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, Self
 
 import mathspec
 import yaml
 from mathspec.errors import MathSpecError
 from mathspec.spec import Spec
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+    model_validator,
+)
+
+#: Held while mathspec parses. Its parser settles how it calls each of its own functions the first time it
+#: does, and two threads that get there at once each spoil it for the other.
+PARSING = threading.Lock()
 
 type Value = StrictBool | StrictInt | StrictFloat | StrictStr
 
@@ -45,10 +61,17 @@ class _File(BaseModel):
 
 
 class Lever(_File):
-    """A value the bindings read as ``$name``, and a scenario may set."""
+    """A value the bindings read as ``$name``, and a scenario may set, to one of ``choices`` where it lists any."""
 
     default: Value
+    choices: list[Value] = []
     description: str = ''
+
+    @model_validator(mode='after')
+    def _chosen(self) -> Self:
+        if self.choices and self.default not in self.choices:
+            raise ValueError(f'the default {self.default!r} is none of the choices {self.choices}')
+        return self
 
 
 class Solver(_File):
@@ -72,6 +95,41 @@ class Settings(_File):
     levers: dict[str, Lever] = {}
     sweep: dict[str, Any] | None = None
     solver: Solver = Field(default_factory=Solver)
+
+
+class Tile(_File):
+    """One view as a table or a chart.
+
+    A chart names the view's columns. ``bar`` stacks what ``color`` tells apart
+    and lies on its side where ``y`` is text, and ``cells`` gives each x and y a
+    colour by the number in ``color``. ``facet`` repeats the chart per label.
+    """
+
+    title: str
+    view: str
+    mark: Literal['table', 'bar', 'line', 'area', 'cells'] = 'table'
+    x: str | None = None
+    y: str | None = None
+    color: str | None = None
+    facet: str | None = None
+    unit: str = ''
+    description: str = ''
+
+    @model_validator(mode='after')
+    def _named(self) -> Self:
+        needed = {'table': [], 'cells': ['x', 'y', 'color']}.get(self.mark, ['x', 'y'])
+        if missing := [channel for channel in needed if getattr(self, channel) is None]:
+            raise ValueError(f"a tile with mark '{self.mark}' names a column as {' and '.join(missing)}")
+        return self
+
+
+class Dashboard(_File):
+    """Tiles on one page, and the columns a reader narrows them by, to ``one`` label or to ``many``."""
+
+    title: str
+    description: str = ''
+    filters: dict[str, Literal['one', 'many']] = {}
+    tiles: list[Tile] = Field(min_length=1)
 
 
 @dataclass(frozen=True)
@@ -113,6 +171,10 @@ class Project:
         """The queries under ``views/``, by name."""
         return {file.stem: file.read_text() for file in sorted((self.root / 'views').glob('*.sql'))}
 
+    @cached_property
+    def dashboards(self) -> dict[str, Dashboard]:
+        return {file.stem: self._read(file, Dashboard) for file in sorted((self.root / 'dashboards').glob('*.yaml'))}
+
     def case(self, scenario: str, changes: Mapping[str, Value] | None = None) -> Case:
         """The scenario, with *changes* to its levers on top.
 
@@ -137,14 +199,17 @@ class Project:
         if name not in self.settings.levers:
             declared = ', '.join(self.settings.levers) or 'none'
             raise ProjectError(f"{where}: project.yaml declares no lever '{name}'. The levers are: {declared}")
-        default = self.settings.levers[name].default
-        if isinstance(default, float) and type(value) is int:
-            return float(value)
-        if type(value) is not type(default):
+        lever = self.settings.levers[name]
+        if isinstance(lever.default, float) and type(value) is int:
+            value = float(value)
+        if type(value) is not type(lever.default):
             raise ProjectError(
-                f"{where}: lever '{name}' is {value!r}, and its default in project.yaml is {default!r}. "
-                f'Write a {type(default).__name__}'
+                f"{where}: lever '{name}' is {value!r}, and its default in project.yaml is {lever.default!r}. "
+                f'Write a {type(lever.default).__name__}'
             )
+        if lever.choices and value not in lever.choices:
+            choices = ', '.join(map(str, lever.choices))
+            raise ProjectError(f"{where}: lever '{name}' is {value!r}. project.yaml lets it be: {choices}")
         return value
 
     def _spec(self, patches: list[str]) -> Spec:
@@ -152,7 +217,8 @@ class Project:
         if missing := [file.name for file in files if not file.is_file()]:
             raise ProjectError(f'patches/{missing[0]} does not exist, and a scenario names it')
         try:
-            return mathspec.override(self.root / 'model.yaml', files)
+            with PARSING:
+                return mathspec.override(self.root / 'model.yaml', files)
         except (MathSpecError, FileNotFoundError) as error:
             named = ' with '.join(['model.yaml', *(f'patches/{file.name}' for file in files)])
             raise ProjectError(f'{named}: {error}') from error
@@ -164,5 +230,8 @@ class Project:
         except yaml.YAMLError as error:
             raise ProjectError(f'{where} is not YAML: {error}') from error
         except ValidationError as error:
-            at = {'.'.join(str(part) for part in e['loc'][:3]): e['msg'] for e in error.errors()}
+            at = {
+                '.'.join(str(part) for part in e['loc'][:3]): e['msg'].removeprefix('Value error, ')
+                for e in error.errors()
+            }
             raise ProjectError(*(f'{where}: {key}: {message}' for key, message in at.items())) from error

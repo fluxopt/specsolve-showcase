@@ -19,3 +19,7 @@ site/src/.observablehq/cache/
 site/src/session.html
 # marimo's per-notebook session cache.
 notebooks/__marimo__/
+# The workbench's page: dependencies, the build the server serves, and what its browser tests leave.
+workbench/page/node_modules/
+workbench/page/test-results/
+workbench/src/workbench/page/

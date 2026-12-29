@@ -60,6 +60,14 @@ def test_a_single_solve_with_dates_and_a_relation_has_no_problem(dispatch, capsy
         pytest.param({'scenarios/base.yaml': 'patches: [none]'}, 'patches/none.yaml does not exist', id='scenario: no such patch'),
         pytest.param({'patches/no_new_gas.yaml': 'constraints: {no_new_gas: {dims: [generator], expression: built <= 0}}'}, 'model.yaml with patches/no_new_gas.yaml:', id='a patch that does not load'),
         pytest.param({'project.yaml': 'levers: {solar_cost: {}}'}, 'project.yaml: levers.solar_cost.default: Field required', id='a lever without a default'),
+        pytest.param({'project.yaml': 'levers: {policy: {default: a, choices: [b, c]}}'}, "project.yaml: levers.policy: the default 'a' is none of the choices ['b', 'c']", id='a default that is no choice'),
+        pytest.param({'scenarios/base.yaml': 'levers: {co2_policy: strict}'}, "scenarios/base.yaml: lever 'co2_policy' is 'strict'. project.yaml lets it be: none, tightening", id='scenario: a value that is no choice'),
+        pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: nope}]'}, 'dashboards/mine.yaml: tiles.0: views/nope.sql does not exist', id='tile: no such view'),
+        pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity, mark: line, x: period, y: mw}]'}, "tiles.0: x: views/capacity.sql returns no column 'period'. It returns: scenario, year, generator, mw", id='tile: no such column'),
+        pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity, mark: line, x: year, y: generator}]'}, "tiles.0: a tile with mark 'line' needs a number as y, and 'generator' is text", id='tile: text drawn as a number'),
+        pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity, mark: line, x: year}]'}, "dashboards/mine.yaml: tiles.0: a tile with mark 'line' names a column as y", id='tile: no y'),
+        pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity, mark: pie}]'}, 'dashboards/mine.yaml: tiles.0.mark: Input should be', id='tile: no such mark'),
+        pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity}]\nfilters: {period: one}'}, "dashboards/mine.yaml: filters: none of its views returns a column 'period'", id='filter: no such column'),
     ],
 )  # fmt: skip
 def test_a_mistake_is_named_by_its_file(pathway, capsys, files: dict, message: str):

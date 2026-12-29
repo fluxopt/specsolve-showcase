@@ -16,8 +16,9 @@ A name without its schema is looked up in that order, duals apart: ``p`` is
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 import duckdb
 import polars as pl
@@ -31,10 +32,10 @@ SOLVES = {'termination_condition': pl.String, 'objective': pl.Float64, 'solved_a
 
 
 def query(project: Project, text: str, *, runs: Path) -> pl.DataFrame:
-    """The rows *text* selects over the runs.
+    """The rows of one query over the runs.
 
     Args:
-        project: The project folder, for its views and the levers.
+        project: The project folder, for its views.
         text: One SELECT, or the name of a view.
         runs: The folder of runs.
 
@@ -42,22 +43,68 @@ def query(project: Project, text: str, *, runs: Path) -> pl.DataFrame:
         ProjectError: No run to query, or what DuckDB refuses in the query. A
             query reads ``runs/`` and nothing else, and writes nothing.
     """
-    known = every(runs)
-    if not known:
-        raise ProjectError(f'{runs} has no run yet. Solve one first: workbench run')
-    con = _connection(runs)
-    try:
-        asked = sql.statement(f'from {sql.name(text)}' if text in project.views else text)
-        _create(con, 'scenarios', _scenarios(project, known))
-        _solves(con, runs, known, bindings.sliced(project))
-        _define(con, project, asked, lambda schema, name: _stored(con, runs, known, schema, name))
-        return con.sql(asked).pl()
-    except duckdb.Error as error:
-        raise ProjectError(str(error)) from error
+    return Warehouse(project, runs).query(text)
 
 
-def check(project: Project, case: Case, sources: dict[str, pl.Schema]) -> list[str]:
-    """Every view that names a table or a column that *case* does not have.
+class Warehouse:
+    """The runs as they are now, for one query or several.
+
+    Raises:
+        ProjectError: No run to query.
+    """
+
+    def __init__(self, project: Project, runs: Path) -> None:
+        self.project, self.runs, self.known = project, runs, every(runs)
+        if not self.known:
+            raise ProjectError(f'{runs} has no run yet. Solve one first: workbench run')
+        self._con, self._defined = _connection(runs), set()
+        _create(self._con, 'scenarios', _scenarios(project, self.known))
+        _solves(self._con, runs, self.known, bindings.sliced(project))
+
+    def query(self, text: str, *, limit: int | None = None, seconds: float | None = None) -> pl.DataFrame:
+        """The rows of *text*, one SELECT or the name of a view.
+
+        Args:
+            text: What to select.
+            limit: How many rows to return at most; all by default.
+            seconds: When to give up; never by default.
+
+        Raises:
+            ProjectError: What DuckDB refuses in the query, or a query that took longer than *seconds*.
+        """
+        timer = threading.Timer(seconds or 0, self._con.interrupt)
+        if seconds:
+            timer.start()
+        try:
+            asked = sql.statement(self._con, f'from {sql.name(text)}' if text in self.project.views else text)
+            _define(self._con, self.project, asked, self._stored, self._defined)
+            rows = self._con.sql(asked)
+            return (rows if limit is None else rows.limit(limit)).pl()
+        except duckdb.InterruptException as error:
+            raise ProjectError(f'The query was stopped after {seconds:g} seconds') from error
+        except duckdb.Error as error:
+            raise ProjectError(str(error)) from error
+        finally:
+            timer.cancel()
+
+    def _stored(self, schema: str, name: str) -> None:
+        """``<schema>.<name>`` over every run that has it: one file for a solve, one per slice for a sweep."""
+        under = f'{SCHEMAS[schema]}/{name}'
+        files = [
+            file.as_posix()
+            for folder in (self.runs / one.run for one in self.known)
+            for file in [folder / f'{under}.parquet', *sorted((folder / under).glob('*.parquet'))]
+            if file.is_file()
+        ]
+        if files:
+            self._con.execute(
+                f'create view {schema}.{sql.name(name)} as '
+                f'select * exclude (specsolve_run), specsolve_run as run from {_parquet(files)}'
+            )
+
+
+def check(project: Project, case: Case, sources: dict[str, pl.Schema]) -> tuple[list[str], dict[str, pl.Schema]]:
+    """Every view that names a table or a column that *case* does not have, and the columns of the other views.
 
     Each view is bound over empty tables in the shapes the spec declares, so
     nothing is solved and no row is read.
@@ -72,20 +119,20 @@ def check(project: Project, case: Case, sources: dict[str, pl.Schema]) -> list[s
         for name, entry in entries.items()
     } | {('source', name): dict(found) for name, found in sources.items()}
 
-    problems = []
+    con = _connection(project.root / 'views')
+    _create(con, 'scenarios', _scenarios(project, []))
+    _create(con, 'solves', pl.DataFrame(schema={'run': pl.String, **key, **SOLVES}))
+    for (schema, table), shape in shapes.items():
+        _create(con, f'{schema}.{sql.name(table)}', pl.DataFrame(schema={**shape, 'run': pl.String}))
+    problems, columns, defined = [], {}, set()
     for name in project.views:
-        con = _connection(project.root / 'views')
-        _create(con, 'scenarios', _scenarios(project, []))
-        _create(con, 'solves', pl.DataFrame(schema={'run': pl.String, **key, **SOLVES}))
-        for (schema, table), shape in shapes.items():
-            _create(con, f'{schema}.{sql.name(table)}', pl.DataFrame(schema={**shape, 'run': pl.String}))
         try:
-            asked = sql.statement(f'from {sql.name(name)}')
-            _define(con, project, asked, lambda schema, table: None)
-            con.execute(f'describe {asked}')
+            asked = sql.statement(con, f'from {sql.name(name)}')
+            _define(con, project, asked, lambda schema, table: None, defined)
+            columns[name] = con.sql(asked).limit(0).pl().schema
         except (duckdb.Error, ProjectError) as error:
             problems.append(f'views/{name}.sql: {str(error).splitlines()[0]}')
-    return problems
+    return problems, columns
 
 
 def _connection(folder: Path) -> duckdb.DuckDBPyConnection:
@@ -98,39 +145,33 @@ def _connection(folder: Path) -> duckdb.DuckDBPyConnection:
     return con
 
 
-def _define(con: duckdb.DuckDBPyConnection, project: Project, asked: str, stored: Any, inside: tuple = ()) -> None:
+def _define(
+    con: duckdb.DuckDBPyConnection,
+    project: Project,
+    asked: str,
+    stored: Callable[[str, str], None],
+    defined: set[tuple[str, str]],
+    inside: tuple[str, ...] = (),
+) -> None:
     """Create each table and view that *asked* names, and that those name in turn, and no other.
 
     Opening a table reads the head of every run's file, so the ones a query
-    does not name are left alone.
+    does not name are left alone, and the ones in *defined* are not opened again.
     """
-    for schema, name in sorted(sql.tables(asked)):
+    for schema, name in sorted(sql.tables(con, asked)):
         if not schema and name in project.views:
             if name in inside:
                 raise ProjectError(f'views/{name}.sql reads itself')
-            text = sql.statement(project.views[name])
-            _define(con, project, text, stored, (*inside, name))
-            con.execute(f'create or replace view main.{sql.name(name)} as {text}')
+            if ('', name) not in defined:
+                text = sql.statement(con, project.views[name])
+                _define(con, project, text, stored, defined, (*inside, name))
+                con.execute(f'create view main.{sql.name(name)} as {text}')
+                defined.add(('', name))
             continue
         for candidate in [schema] if schema else ['primal', 'expression', 'source']:
-            if candidate in SCHEMAS:
+            if candidate in SCHEMAS and (candidate, name) not in defined:
                 stored(candidate, name)
-
-
-def _stored(con: duckdb.DuckDBPyConnection, runs: Path, known: list[Run], schema: str, name: str) -> None:
-    """``<schema>.<name>`` over every run that has it: one file for a solve, one per slice for a sweep."""
-    under = f'{SCHEMAS[schema]}/{name}'
-    files = [
-        file.as_posix()
-        for one in known
-        for file in [runs / one.run / f'{under}.parquet', *sorted((runs / one.run / under).glob('*.parquet'))]
-        if file.is_file()
-    ]
-    if files:
-        con.execute(
-            f'create or replace view {schema}.{sql.name(name)} as '
-            f'select * exclude (specsolve_run), specsolve_run as run from {_parquet(files)}'
-        )
+                defined.add((candidate, name))
 
 
 def _solves(con: duckdb.DuckDBPyConnection, runs: Path, known: list[Run], slices: str | None) -> None:

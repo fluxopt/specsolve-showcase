@@ -2,10 +2,12 @@
 
 workbench check                              every scenario, binding and view held to the spec, nothing solved
 workbench run                                every scenario
+workbench status                             which scenarios have changed since they were solved
 workbench run base --set solar_cost=0.7      one, with a lever moved
 workbench inputs base cost                   what a binding returns
 workbench query headline                     a view, or one SELECT in quotes
 workbench compare base cheap_solar           what differs between two runs
+workbench serve                              the page, at http://localhost:8000
 """
 
 from __future__ import annotations
@@ -17,11 +19,14 @@ from pathlib import Path
 from typing import Any
 
 import polars as pl
+import uvicorn
 import yaml
 from specsolve.errors import SpecsolveError
 
 from workbench import bindings, runs, warehouse
+from workbench.check import check
 from workbench.project import Project, ProjectError, Value
+from workbench.serve import create_app
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -51,7 +56,8 @@ def _parser() -> argparse.ArgumentParser:
         added.set_defaults(command=does)
         return added
 
-    command('check', _check, 'hold every scenario, binding and view to the spec, and solve nothing')
+    command('check', _check, 'hold every scenario, binding, view and dashboard to the spec, and solve nothing')
+    command('status', _status, 'say which scenarios have changed since they were solved')
     run = command('run', _run, 'solve scenarios, or read back the runs that already answer them')
     run.add_argument('scenarios', nargs='*', help='which to run; all by default')
     inputs = command('inputs', _inputs, 'print what the bindings of one scenario return')
@@ -64,40 +70,39 @@ def _parser() -> argparse.ArgumentParser:
     compare = command('compare', _compare, 'print what differs between two runs')
     compare.add_argument('one', help='a scenario that has run, or a run')
     compare.add_argument('other', help='a scenario that has run, or a run')
+    serve = command('serve', _serve, 'serve the page')
+    serve.add_argument('--host', default='localhost', help='who can reach it: localhost, or 0.0.0.0 for the network')
+    serve.add_argument('--port', type=int, default=8000)
     return parser
 
 
 def _check(project: Project, _: Path, args: argparse.Namespace) -> dict[str, Any]:
-    problems = _problems(project)
+    problems = check(project)
     if not args.json:
         for problem, scenarios in problems.items():
             some = f' (in {", ".join(scenarios)})' if scenarios else ''
             print(f'{problem}{some}', file=sys.stderr)
         if not problems:
-            print(f'{len(project.scenarios)} scenarios and {len(project.views)} views hold to the spec')
+            print(
+                f'{len(project.scenarios)} scenarios, {len(project.views)} views and {len(project.dashboards)} dashboards hold to the spec'
+            )
     return {'ok': not problems, 'problems': [{'problem': p, 'scenarios': s} for p, s in problems.items()]}
 
 
-def _problems(project: Project) -> dict[str, list[str]]:
-    """Every problem, with the scenarios it is in where that is not all of them."""
-    try:
-        scenarios, unread = list(project.scenarios), set(bindings.files(project))
-    except ProjectError as error:
-        return {problem: [] for problem in error.problems}
-    found: dict[str, list[str]] = {}
-    for scenario in scenarios:
-        try:
-            case = project.case(scenario)
-            bound = bindings.Bindings(project, case)
-            unread -= bindings.columns(case.spec).keys()
-            problems = bound.check() or warehouse.check(project, case, bound.schemas)
-        except ProjectError as error:
-            problems = error.problems
-        for problem in problems:
-            found.setdefault(problem, []).append(scenario)
-    if not found:
-        return {f"bindings/{name}: no scenario's spec declares '{name}'": [] for name in sorted(unread)}
-    return {problem: some if len(some) < len(scenarios) else [] for problem, some in found.items()}
+def _status(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[str, Any]]:
+    found = runs.status(project, folder)
+    if not args.json:
+        for one in found:
+            print(f'{one["scenario"]:<20} {one["run"] or "-":<12}  {one["status"] or "-":<10}  {one["state"]}')
+    return found
+
+
+def _serve(project: Project, folder: Path, args: argparse.Namespace) -> None:
+    """Serve the page. Bound to this machine, it answers to this machine's names alone."""
+    here = ['localhost', '127.0.0.1']
+    app = create_app(project.root, folder, here if args.host in here else None)
+    print(f'http://{args.host}:{args.port}')
+    uvicorn.run(app, host=args.host, port=args.port, log_level='warning')
 
 
 def _run(project: Project, folder: Path, args: argparse.Namespace) -> list[dict[str, Any]]:
@@ -141,13 +146,16 @@ def _compare(project: Project, folder: Path, args: argparse.Namespace) -> dict[s
 
 
 def _changes(args: argparse.Namespace) -> dict[str, Value]:
-    """``--set lever=value``, each value read as YAML reads it."""
+    """``--set lever=value``, each value read as JSON where it is JSON, and as YAML reads it otherwise."""
     changes = {}
     for text in args.set:
         name, equals, value = text.partition('=')
         if not equals:
             raise ProjectError(f"--set {text} has no '='. Write --set lever=value")
-        changes[name] = yaml.safe_load(value)
+        try:
+            changes[name] = json.loads(value)
+        except json.JSONDecodeError:
+            changes[name] = yaml.safe_load(value)
     return changes
 
 

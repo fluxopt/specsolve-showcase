@@ -31,7 +31,7 @@ from mathspec.spec import Spec
 from specsolve.errors import SpecsolveError
 
 from workbench import bindings
-from workbench.project import Project, ProjectError, Solver, Value
+from workbench.project import PARSING, Case, Project, ProjectError, Settings, Solver, Value
 
 
 @dataclass(frozen=True)
@@ -88,23 +88,60 @@ def run(project: Project, scenario: str, changes: Mapping[str, Value] | None = N
         ProjectError: Every problem in the scenario, its spec or its bindings.
         SpecsolveError: Data the spec refuses, such as a missing row.
     """
+    asking = ask(project, scenario, changes)
+    known = {found.run: found for found in every(runs)}.get(asking.name)
+    solved = known is None
+    if known is None:
+        status, conflict = _solve(asking, project.settings, runs)
+        files = bindings.files(project)
+        texts = {source: files[source].read_text() for source in asking.sources}
+        known = Run(asking.name, status, conflict, asking.digests, texts)
+    asked = Asked(dict(asking.case.levers), datetime.now(UTC).isoformat(timespec='milliseconds'), commit(project.root))
+    known = Run(**{**vars(known), 'asked': {**known.asked, asking.case.label: asked}})
+    _write(runs / f'{known.run}.json', json.dumps(asdict(known), indent=1))
+    return known, solved
+
+
+@dataclass(frozen=True)
+class Question:
+    """A case with its data: everything a solve needs, and the name of the run that answers it."""
+
+    name: str
+    case: Case
+    sources: dict[str, pl.DataFrame]
+    digests: dict[str, str]
+
+
+def ask(project: Project, scenario: str, changes: Mapping[str, Value] | None = None) -> Question:
+    """The question a scenario asks now, from the files as they are. Nothing is solved."""
     case = project.case(scenario, changes)
     sources = bindings.Bindings(project, case).resolve()
     digests = {name: digest(table, bindings.columns(case.spec)[name]) for name, table in sources.items()}
-    sweep, solver = project.settings.sweep, project.settings.solver
-    name = question(case.spec, digests, sweep, solver)
-    known = {found.run: found for found in every(runs)}.get(name)
-    if known is None:
-        status, conflict = _solve(case.spec, sources, sweep, solver, runs, name)
-        files = bindings.files(project)
-        known = Run(name, status, conflict, digests, {source: files[source].read_text() for source in sources})
-        solved = True
-    else:
-        solved = False
-    asked = Asked(dict(case.levers), datetime.now(UTC).isoformat(timespec='milliseconds'), commit(project.root))
-    known = Run(**{**vars(known), 'asked': {**known.asked, case.label: asked}})
-    _write(runs / f'{name}.json', json.dumps(asdict(known), indent=1))
-    return known, solved
+    return Question(
+        question(case.spec, digests, project.settings.sweep, project.settings.solver), case, sources, digests
+    )
+
+
+def status(project: Project, runs: Path) -> list[dict[str, Any]]:
+    """Every scenario, with the run that answered it last and whether that is still its question.
+
+    ``state`` is ``current``; ``changed`` where a file or a table has changed
+    the question since; ``unsolved`` where it never ran; or ``refused``, with
+    the problems, where its question cannot be asked.
+    """
+    known, found = every(runs), []
+    for scenario in project.scenarios:
+        last = max(
+            (one for one in known if scenario in one.asked), key=lambda one: one.asked[scenario].at, default=None
+        )
+        row = {'scenario': scenario, 'run': last and last.run, 'status': last and last.status}
+        try:
+            name = ask(project, scenario).name
+            row['state'] = 'unsolved' if last is None else 'current' if name == last.run else 'changed'
+        except ProjectError as error:
+            row |= {'state': 'refused', 'problems': error.problems}
+        found.append(row)
+    return found
 
 
 def digest(table: pl.DataFrame, needed: Mapping[str, str]) -> str:
@@ -160,7 +197,8 @@ def compare(runs: Path, one: str, other: str) -> dict[str, Any]:
     a, b = find(runs, one), find(runs, other)
     asked = [found.asked.get(named) or list(found.asked.values())[-1] for found, named in ((a, one), (b, other))]
     levers = {name: tuple(one_.levers.get(name) for one_ in asked) for name in asked[0].levers | asked[1].levers}
-    specs = [mathspec.to_spec(runs / found.run / 'spec.yaml') for found in (a, b)]
+    with PARSING:
+        specs = [mathspec.to_spec(runs / found.run / 'spec.yaml') for found in (a, b)]
     texts = [spec.to_yaml(canonical=True).splitlines() for spec in specs]
     moved = [name for name in sorted(a.sources | b.sources) if a.sources.get(name) != b.sources.get(name)]
     return {
@@ -197,27 +235,28 @@ def _side_by_side(a: pl.DataFrame, b: pl.DataFrame, values: list[str]) -> pl.Dat
 
 def _record(archive: Path) -> pl.DataFrame:
     """How each solve in *archive* ended, one row per slice of a sweep."""
-    answer = sps.scan_archive(archive)
+    with PARSING:
+        answer = sps.scan_archive(archive)
     if not hasattr(answer, 'records'):
         return pl.DataFrame({'termination_condition': [answer.termination_condition], 'objective': [answer.objective]})
     return answer.records.select(answer.key_name, 'termination_condition', 'objective')
 
 
-def _solve(
-    spec: Spec, sources: dict[str, pl.DataFrame], sweep: dict[str, Any] | None, solver: Solver, runs: Path, name: str
-) -> tuple[str, str | None]:
+def _solve(asking: Question, settings: Settings, runs: Path) -> tuple[str, str | None]:
     """Solve into ``runs/<name>/`` and return how it ended, and what conflicts where it is infeasible.
 
     Solved in a folder beside it and renamed once whole, so a run that was
     interrupted leaves nothing a reader could take for an answer. The folder
     has the run's own name, because specsolve writes that name in every table.
     One already there has no ``<name>.json`` beside it, so it is the rest of a
-    run that stopped in between, and is replaced.
+    run that stopped in between, and is replaced. The folder beside it names
+    this process, so that whoever kills the process can tell what to clear.
     """
     runs.mkdir(parents=True, exist_ok=True)
+    spec, sources, sweep, solver = asking.case.spec, asking.sources, settings.sweep, settings.solver
     how = {'solver_name': solver.name, 'solver_options': solver.options or None}
-    with tempfile.TemporaryDirectory(dir=runs, prefix='.solving-') as scratch:
-        archive = Path(scratch) / name
+    with tempfile.TemporaryDirectory(dir=runs, prefix=scratch_prefix(os.getpid())) as scratch:
+        archive = Path(scratch) / asking.name
         try:
             if sweep:
                 sps.solve_over(spec, sources, sweep, archive=archive, **how)
@@ -229,9 +268,14 @@ def _solve(
                 raise
         status = _ended(archive)
         conflict = _conflict(spec, sources, sweep, archive, how) if status == 'infeasible' else None
-        shutil.rmtree(runs / name, ignore_errors=True)
-        archive.rename(runs / name)
+        shutil.rmtree(runs / asking.name, ignore_errors=True)
+        archive.rename(runs / asking.name)
     return status, conflict
+
+
+def scratch_prefix(pid: int) -> str:
+    """How the folder that process *pid* solves in starts."""
+    return f'.solving-{pid}-'
 
 
 def _ended(archive: Path) -> str:

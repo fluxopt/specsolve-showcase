@@ -1,0 +1,45 @@
+import type { Cell, Kind, Row } from './api'
+
+const compactFormat = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1, signDisplay: 'negative' })
+const fixed = [0, 1, 2, 3, 4].map(
+  (digits) => new Intl.NumberFormat('en', { minimumFractionDigits: digits, maximumFractionDigits: digits, signDisplay: 'negative' }),
+)
+
+const plain = new Intl.NumberFormat('en', { maximumFractionDigits: 3, signDisplay: 'negative' })
+
+/** A tick of an axis: in full under 10,000, and compact above. */
+export const tick = (value: number) => (Math.abs(value) < 10_000 ? plain : compactFormat).format(value)
+
+/** As many decimals as tell apart values of this size. */
+const digits = (size: number) => (size >= 1000 ? 0 : size >= 10 ? 2 : size >= 1 ? 3 : 4)
+
+/** What a solver leaves instead of a zero. */
+const isNoise = (value: number) => Math.abs(value) < 1e-9
+
+export const quantity = (value: number) =>
+  fixed[Number.isInteger(value) || isNoise(value) ? 0 : digits(Math.abs(value))]!.format(value)
+
+/** A label as a reader writes it: a year without a comma, and midnight as a date alone. */
+export function label(cell: Cell | Date | undefined): string {
+  if (cell === null || cell === undefined) return '–'
+  const text = cell instanceof Date ? cell.toISOString() : String(cell)
+  const time = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)/.exec(text)
+  return time ? (time[2] === '00:00' ? time[1]! : `${time[1]} ${time[2]}`) : text
+}
+
+/** How to print each cell of a column: whole numbers as labels, others to the same decimals. */
+export function printer(rows: Row[], column: string, kind: Kind): (cell: Cell) => string {
+  const numbers = rows.map((row) => row[column]).filter((cell) => typeof cell === 'number')
+  if (kind !== 'number' || numbers.every(Number.isInteger)) return label
+  const format = fixed[digits(Math.max(...numbers.map(Math.abs)))]!
+  return (cell) => (typeof cell === 'number' ? format.format(cell) : label(cell))
+}
+
+const seconds = (from: string, to: string | null) => (Date.parse(to ?? new Date().toISOString()) - Date.parse(from)) / 1000
+
+export function took(from: string, to: string | null): string {
+  const time = Math.max(0, seconds(from, to))
+  return time < 60 ? `${time.toFixed(0)} s` : `${Math.floor(time / 60)} min ${(time % 60).toFixed(0)} s`
+}
+
+export const when = (at: string) => new Date(at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })

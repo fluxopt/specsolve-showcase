@@ -2,10 +2,11 @@
 
 Run a [specsolve](https://github.com/fluxopt/specsolve) model from a project
 folder: SQL turns raw tables into the model's data, a scenario is a few lines of
-YAML, every run is stored, and SQL queries all of them.
+YAML, every run is stored, and SQL queries all of them. A dashboard is a file in
+the same folder, and a page in the browser draws it.
 
-It has no page yet. The commands below are the whole of it, and each prints JSON
-with `--json`, so a script or an agent uses the same ones.
+Each command below prints JSON with `--json`, so a script or an agent uses the
+same ones as a person.
 
 ```bash
 cd workbench && uv sync
@@ -16,6 +17,7 @@ uv run workbench run                                # every scenario
 uv run workbench run base --set solar_cost=0.7      # one, with a lever moved
 uv run workbench query headline                     # a view over the runs
 uv run workbench compare base cheap_solar           # what differs between two runs
+uv run workbench status                             # which scenarios a changed file has outdated
 ```
 
 `headline` prints one row per scenario:
@@ -34,6 +36,33 @@ Forbidding new gas costs less than `base` over the whole pathway. Each period is
 planned without knowing the next one, so what is cheapest in 2035 is not what is
 cheapest by 2045.
 
+## The page
+
+Build it once, with Node 22 or later, and serve the project folder:
+
+```bash
+npm --prefix workbench/page ci
+npm --prefix workbench/page run build
+uv run --project workbench workbench serve --project workbench/projects/pathway
+```
+
+It is then at <http://localhost:8000>, and has:
+
+- **Scenarios**: each file under `scenarios/`, whether its run is still current,
+  and a form that solves one with its levers moved;
+- **the dashboards** of the project;
+- **Compare**: two runs, by their levers, their spec, the rows of data that differ and their objectives;
+- **Model**: the spec as math and as YAML, and each input with the query behind it;
+- **SQL**: a query over every run, as a table or a chart, with the two files that would keep it on a dashboard.
+
+The server holds nothing but the queue of solves. It reads the project folder on
+every request, so an edited file shows at once, and it never writes to it. A
+solve is a `workbench run` in a process of its own, one at a time. To work on the
+page itself, run `npm run dev` in `page/` beside the server.
+
+There are no users and no passwords. `serve` answers this machine alone unless
+`--host` says otherwise, and then everyone who can reach it can solve and query.
+
 ## The project folder
 
 [`projects/pathway`](projects/pathway) is the planner this repository already
@@ -47,6 +76,7 @@ bindings/          one query per name the spec declares
 scenarios/         levers and patches, by name
 patches/           changes to the spec
 views/             queries over the runs
+dashboards/        views as tables and charts
 runs/              what was solved, outside git
 ```
 
@@ -90,6 +120,34 @@ levers: {solar_cost: 0.6}
 description: gas that stands today may run, and none is added
 patches: [no_new_gas]
 ```
+
+A lever may list its `choices` in `project.yaml`. A scenario that sets another
+value is refused, and the page offers them as a list.
+
+### Dashboards
+
+A dashboard names views, and which of their columns to draw:
+
+```yaml
+# dashboards/dispatch.yaml, in part
+title: Dispatch
+filters: {scenario: one, year: one}
+tiles:
+  - {title: Output, view: dispatch, mark: area, x: hour, y: mw, color: generator, facet: day, unit: MW}
+```
+
+- `mark` is `table`, `bar`, `line`, `area` or `cells`.
+- `color` tells series apart, and `facet` repeats the chart per label. In
+  `cells`, `color` is the number.
+- A filter narrows every tile that has its column, to `one` label or to `many`.
+- Rows that no column tells apart are refused, because five scenarios stacked
+  into one bar look like one that costs five times as much.
+- A label keeps its colour whatever a filter hides. A dimension's labels come in
+  the order of its binding.
+
+`check` finds a dashboard that names a view or a column there is none of. What a
+chart looks like is the page's affair, so another front end can draw the same
+files from the same server. Its endpoints are listed at `/docs`.
 
 ### Where a calculation goes
 
@@ -137,12 +195,17 @@ names a column the model no longer has is found before anything is solved.
 
 - the bindings return the rows the solve job in [`../src`](../src/showcase/scenarios.py)
   builds in Python, for its four scenarios, and the spec is the same;
-- 27 mistakes in a project folder are each named by their file, before a solve;
+- 35 mistakes in a project folder are each named by their file, before a solve;
 - the same question is one run, and another question is another;
-- a query cannot write, read outside `runs/`, or reach the network.
+- a query cannot write, read outside `runs/`, or reach the network;
+- requests at the same time do not read each other's answers, a cancelled solve
+  leaves nothing behind, and a query that takes too long is stopped.
+
+`npm run test`, in `page/`, drives the built page in a browser: a lever is moved,
+solved, compared and drawn, and no page logs an error.
 
 ## Not here yet
 
-A page, a queue, users, and an index for thousands of runs. Two processes that
-solve at once are safe for different questions, and the last one to finish wins
-where they ask the same.
+Editing from the page, users, and an index for thousands of runs. Two processes
+that solve at once are safe for different questions, and the last one to finish
+wins where they ask the same.

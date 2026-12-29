@@ -1,4 +1,9 @@
-"""One DuckDB connection that reads one folder and nothing else, and the queries it accepts."""
+"""One DuckDB connection that reads one folder and nothing else, and the queries it accepts.
+
+Everything here takes the connection it works on. The ``duckdb`` module has one
+of its own that every thread shares, where one request would read the result of
+another.
+"""
 
 from __future__ import annotations
 
@@ -32,36 +37,36 @@ def name(text: str) -> str:
     return '"' + text.replace('"', '""') + '"'
 
 
-def statement(sql: str) -> str:
+def statement(con: duckdb.DuckDBPyConnection, sql: str) -> str:
     """The one query *sql* is, without its semicolon.
 
     Raises:
         duckdb.Error: Text that does not parse, or is anything but one query.
     """
-    found = duckdb.extract_statements(sql)
+    found = con.extract_statements(sql)
     if len(found) != 1 or found[0].type != duckdb.StatementType.SELECT:
         raise duckdb.InvalidInputException('Write one SELECT. A statement that writes, or a second one, is refused')
     return found[0].query.strip().rstrip(';')
 
 
-def parameters(sql: str, values: Mapping[str, Any]) -> dict[str, Any]:
+def parameters(con: duckdb.DuckDBPyConnection, sql: str, values: Mapping[str, Any]) -> dict[str, Any]:
     """The *values* that *sql* names as ``$name``, which are all DuckDB accepts.
 
     Raises:
         duckdb.Error: A ``$name`` that *values* does not have.
     """
-    named = duckdb.extract_statements(sql)[0].named_parameters
+    named = con.extract_statements(sql)[0].named_parameters
     if unknown := sorted(named - values.keys()):
         raise duckdb.InvalidInputException(f'${unknown[0]} is no lever in project.yaml')
     return {key: values[key] for key in named}
 
 
-def tables(sql: str) -> set[tuple[str, str]]:
+def tables(con: duckdb.DuckDBPyConnection, sql: str) -> set[tuple[str, str]]:
     """Every table *sql* names, as ``(schema, table)``, the schema empty where it names none.
 
     Read off the parsed query, so the tables need not exist yet.
     """
-    serialized = duckdb.execute('select json_serialize_sql(?::varchar)', [sql]).fetchone()
+    ((serialized,),) = con.execute('select json_serialize_sql(?::varchar)', [sql]).fetchall()
     found: set[tuple[str, str]] = set()
 
     def walk(node: Any) -> None:
@@ -73,5 +78,5 @@ def tables(sql: str) -> set[tuple[str, str]]:
             for child in node:
                 walk(child)
 
-    walk(json.loads(serialized[0]))
+    walk(json.loads(serialized))
     return found

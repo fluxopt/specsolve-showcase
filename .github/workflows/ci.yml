@@ -57,6 +57,11 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: workbench/page/package-lock.json
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
@@ -68,3 +73,12 @@ jobs:
         working-directory: workbench/projects/pathway
       - run: uv run workbench query headline
         working-directory: workbench/projects/pathway
+      # The page over a copy of the project, in a browser.
+      - run: npm ci
+        working-directory: workbench/page
+      - run: npm run build
+        working-directory: workbench/page
+      - run: npx playwright install --with-deps chromium
+        working-directory: workbench/page
+      - run: npm test
+        working-directory: workbench/page

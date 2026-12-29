@@ -164,3 +164,25 @@ def test_a_run_outlives_the_project_that_asked_it(dispatch, tmp_path: Path):
     shutil.rmtree(project.root)
     archived = sps.read_archive(tmp_path / 'runs' / found.run)
     assert sps.solve(archived.spec, archived.sources).objective == pytest.approx(archived.objective)
+
+
+def test_a_scenario_is_unsolved_current_changed_or_refused(dispatch, tmp_path: Path):
+    folder = tmp_path / 'runs'
+    run(dispatch({}), 'base', runs=folder)
+    run(dispatch({}), 'peak', runs=folder)
+    project = dispatch({'scenarios/peak.yaml': 'levers: {demand: 1.3}'})
+    found = {one['scenario']: (one['state'], one['status']) for one in runs.status(project, folder)}
+    assert found == {'base': ('current', 'optimal'), 'impossible': ('unsolved', None), 'peak': ('changed', 'optimal')}
+    (one, *_) = runs.status(dispatch({'bindings/cost.sql': 'select nope from raw.units'}), folder)
+    assert (one['state'], one['status']) == ('refused', 'optimal'), 'the run it had stays readable'
+    assert 'bindings/cost.sql' in one['problems'][0]
+
+
+def test_a_question_put_back_is_current_again_without_a_solve(dispatch, tmp_path: Path):
+    """The run is still there, though another one answered the scenario last."""
+    folder = tmp_path / 'runs'
+    first, _ = run(dispatch({}), 'base', runs=folder)
+    run(dispatch({'project.yaml': 'levers: {demand: {default: 1.1}}'}), 'base', runs=folder)
+    again, solved = run(dispatch({}), 'base', runs=folder)
+    assert (again.run, solved) == (first.run, False)
+    assert runs.status(dispatch({}), folder)[0]['state'] == 'current'

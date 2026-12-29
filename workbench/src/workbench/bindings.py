@@ -124,12 +124,12 @@ class Bindings:
         return self._sql(name, limit) if self.files[name].suffix == '.sql' else self._python(name)
 
     def _sql(self, name: str, limit: str) -> pl.LazyFrame:
-        query = sql.statement(self.files[name].read_text())
+        query = sql.statement(self._con, self.files[name].read_text())
         if name in self.case.spec.dimensions and not re.search(r'\border\s+by\b', query, re.IGNORECASE):
             raise duckdb.InvalidInputException(
                 "The rows of a dimension are its labels in order, so the query needs an 'order by'"
             )
-        values = sql.parameters(query, self.case.levers)
+        values = sql.parameters(self._con, query, self.case.levers)
         return self._con.sql(f'select * from (\n{query}\n) {limit}', params=values).pl().lazy()
 
     def _python(self, name: str) -> pl.LazyFrame:

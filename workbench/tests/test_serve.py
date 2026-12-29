@@ -1,0 +1,210 @@
+"""The server answers what the command line prints, and survives what it is asked."""
+
+import threading
+import time
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from workbench import run
+from workbench.serve import create_app
+
+
+@pytest.fixture
+def client(solved) -> Iterator[TestClient]:
+    """A server over the solved pathway. It solves nothing itself, because the runs are every test's."""
+    project, runs = solved
+    with TestClient(create_app(project.root, runs), base_url='http://localhost') as client:
+        yield client
+
+
+@pytest.fixture
+def fresh(pathway, tmp_path: Path) -> Iterator[tuple[TestClient, Path]]:
+    """A server over a pathway of its own with nothing solved, and that project's folder."""
+    root = pathway({}).root
+    with TestClient(create_app(root, tmp_path / 'runs'), base_url='http://localhost') as client:
+        yield client, root
+
+
+def settled(client: TestClient, job: int, *, state: str | None = None) -> dict:
+    """The job once it is in *state*, or once it has ended."""
+    for _ in range(300):
+        found = next(one for one in client.get('/api/jobs').json() if one['id'] == job)
+        if found['state'] == state or (state is None and found['ended']):
+            return found
+        time.sleep(0.1)
+    raise AssertionError(f'job {job} is still {found["state"]} after 30 seconds')
+
+
+def states(client: TestClient) -> dict[str, str]:
+    return {one['scenario']: one['state'] for one in client.get('/api/status').json()}
+
+
+@pytest.mark.parametrize(
+    'path',
+    [
+        'project', 'check', 'status', 'runs', 'jobs', 'dashboards/pathway', 'dashboards/dispatch?year=2045',
+        'compare?one=base&other=no_new_gas', 'model/no_new_gas', 'inputs/base/cap',
+    ],
+)  # fmt: skip
+def test_every_page_is_answered(client, path: str):
+    assert client.get(f'/api/{path}').status_code == 200
+
+
+def settled_digits(found: object) -> object:
+    """*found* without row order and without the last digits, which DuckDB's threads leave open in a sum."""
+    if isinstance(found, dict):
+        return {key: settled_digits(value) for key, value in found.items()}
+    if isinstance(found, list):
+        return sorted(map(settled_digits, found), key=str)
+    return float(f'{found:.9g}') if isinstance(found, float) else found
+
+
+def test_requests_at_the_same_time_do_not_read_each_others_answers(client):
+    """They shared DuckDB's own connection, and one read the tables of another's query."""
+    paths = ['dashboards/pathway', 'dashboards/dispatch?year=2045', 'compare?one=base&other=high_demand', 'check'] * 4
+    alone = {path: client.get(f'/api/{path}').json() for path in set(paths)}
+    with ThreadPoolExecutor(8) as pool:
+        together = list(pool.map(lambda path: client.get(f'/api/{path}'), paths))
+    assert [answer.status_code for answer in together] == [200] * len(paths)
+    for path, answer in zip(paths, together, strict=True):
+        assert settled_digits(answer.json()) == settled_digits(alone[path]), f'{path} answers as it does alone'
+
+
+def test_a_scenario_is_solved_and_then_changed(fresh):
+    client, root = fresh
+    assert set(states(client).values()) == {'unsolved'}
+    job = client.post('/api/jobs', json={'scenario': 'base'}).json()
+    ended = settled(client, job['id'])
+    assert (ended['state'], len(ended['run'])) == ('done', 12), 'a solve ends in a run, named by 12 digits'
+    assert states(client)['base'] == 'current'
+    weather = root / 'data' / 'typical_day.csv'
+    weather.write_text(weather.read_text().replace('winter,120.0', 'winter,121.0'))
+    assert states(client)['base'] == 'changed'
+
+
+def test_a_lever_moved_on_the_page_is_the_run_of_the_scenario_that_sets_it(solved, tmp_path: Path):
+    """A browser has one kind of number, so it sends 1 for 1.0."""
+    project, _ = solved
+    with TestClient(create_app(project.root, tmp_path)) as client:
+        job = client.post('/api/jobs', json={'scenario': 'cheap_solar', 'levers': {'solar_cost': 1}}).json()
+        found = settled(client, job['id'])['run']
+    known, solved_now = run(project, 'base', runs=tmp_path)
+    assert (found, solved_now) == (known.run, False)
+
+
+def test_a_solve_that_fails_says_why_and_the_next_one_runs(fresh):
+    client, root = fresh
+    broken = root / 'bindings' / 'cost.sql'
+    text = broken.read_text()
+    broken.write_text('select nope from raw.technology')
+    failed = settled(client, client.post('/api/jobs', json={'scenario': 'base'}).json()['id'])
+    assert failed['state'] == 'failed' and 'bindings/cost.sql' in failed['error']
+    broken.write_text(text)
+    assert settled(client, client.post('/api/jobs', json={'scenario': 'base'}).json()['id'])['state'] == 'done'
+
+
+def test_a_cancelled_solve_leaves_nothing_and_the_next_one_runs(fresh, tmp_path: Path):
+    """The binding of the first never returns, so only the cancel can end it."""
+    client, root = fresh
+    sql = root / 'bindings' / 'cost.sql'
+    text = sql.read_text()
+    sql.unlink()
+    slow = root / 'bindings' / 'cost.py'
+    slow.write_text('import time\n\ndef cost(raw, levers):\n    time.sleep(600)\n')
+    running = client.post('/api/jobs', json={'scenario': 'base'}).json()['id']
+    again = client.post('/api/jobs', json={'scenario': 'base'}).json()['id']
+    assert again == running, 'the same question waits once'
+    waiting = client.post('/api/jobs', json={'scenario': 'cheap_solar'}).json()['id']
+    settled(client, running, state='running')
+    client.delete(f'/api/jobs/{waiting}')
+    client.delete(f'/api/jobs/{running}')
+    slow.unlink()
+    sql.write_text(text)
+    assert settled(client, client.post('/api/jobs', json={'scenario': 'carbon_cap'}).json()['id'])['state'] == 'done'
+    assert {settled(client, job)['state'] for job in (running, waiting)} == {'cancelled'}
+    assert [one['asked'].keys() for one in client.get('/api/runs').json()] == [{'carbon_cap'}]
+
+
+def test_what_a_killed_solve_wrote_is_cleared(fresh, tmp_path: Path):
+    client, root = fresh
+    (root / 'bindings' / 'existing.sql').unlink()
+    (root / 'bindings' / 'existing.py').write_text(
+        'import os, pathlib, time\n\ndef existing(raw, levers):\n'
+        f'    pathlib.Path({str(tmp_path / "runs")!r}, f".solving-{{os.getpid()}}-x").mkdir(parents=True)\n'
+        '    time.sleep(600)\n'
+    )
+    job = client.post('/api/jobs', json={'scenario': 'base'}).json()['id']
+    until(lambda: any((tmp_path / 'runs').glob('.solving-*')))
+    client.delete(f'/api/jobs/{job}')
+    until(lambda: not any((tmp_path / 'runs').glob('.solving-*')))
+
+
+def until(true) -> None:
+    for _ in range(200):
+        if true():
+            return
+        time.sleep(0.05)
+    raise AssertionError('it did not happen within 10 seconds')
+
+
+@pytest.mark.parametrize(
+    ('asked', 'problem'),
+    [
+        pytest.param({'scenario': 'nope'}, 'scenarios/nope.yaml does not exist', id='no such scenario'),
+        pytest.param({'scenario': 'base', 'levers': {'nope': 1}}, "no lever 'nope'", id='no such lever'),
+        pytest.param({'scenario': 'base', 'levers': {'solar_cost': 'x'}}, 'Write a float', id='text for a number'),
+        pytest.param(
+            {'scenario': 'base', 'levers': {'co2_policy': 'x'}}, 'lets it be: none, tightening', id='no choice'
+        ),
+    ],
+)
+def test_what_cannot_run_is_refused_before_it_waits(client, asked: dict, problem: str):
+    refused = client.post('/api/jobs', json=asked)
+    assert refused.status_code == 422 and problem in refused.json()['problems'][0]
+    assert client.get('/api/jobs').json() == [], 'nothing is queued'
+
+
+def test_a_query_gets_its_first_rows_and_a_tile_its_problem(client):
+    answer = client.post('/api/query', json={'sql': 'from p'}).json()
+    assert (len(answer['rows']), answer['more']) == (1000, True), 'the page gets a thousand rows and is told of more'
+    tile = {'title': 't', 'view': 'v', 'mark': 'bar', 'x': 'year', 'y': 'value'}
+    answer = client.post('/api/query', json={'sql': 'from total', 'tile': tile}).json()
+    assert 'several rows for year 2030' in answer['problem']
+
+
+def test_a_number_json_has_no_word_for_is_text_and_every_other_is_a_number(client):
+    """A decimal, which is what DuckDB makes of ``1.5``, came as text and could not be drawn."""
+    rows = client.post('/api/query', json={'sql': "select 'inf'::double as a, -0.0::double as b, 1.5 as c"}).json()[
+        'rows'
+    ]
+    assert str(rows) == "[{'a': 'inf', 'b': 0.0, 'c': 1.5}]", 'infinity is text, and a zero has no minus'
+
+
+def test_a_query_that_takes_too_long_is_stopped(client, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr('workbench.serve.SECONDS', 0.5)
+    refused = client.post('/api/query', json={'sql': 'select count(*) from range(100000000000) a, range(1000) b'})
+    assert refused.json() == {'problems': ['The query was stopped after 0.5 seconds']}
+
+
+def test_a_page_elsewhere_cannot_reach_a_server_on_this_machine(solved):
+    """A name an attacker points at this machine is refused, and so is a form, which needs no permission to be sent."""
+    project, runs = solved
+    with TestClient(create_app(project.root, runs, ['localhost']), base_url='http://localhost') as client:
+        assert client.get('/api/project').status_code == 200
+        assert client.get('/api/project', headers={'host': 'evil.example'}).status_code == 400
+        form = {'content-type': 'text/plain'}
+        assert client.post('/api/jobs', content='{"scenario": "base"}', headers=form).status_code == 422
+
+
+def test_the_solve_ends_with_the_server(fresh):
+    client, root = fresh
+    (root / 'bindings' / 'cost.sql').unlink()
+    (root / 'bindings' / 'cost.py').write_text('import time\n\ndef cost(raw, levers):\n    time.sleep(600)\n')
+    settled(client, client.post('/api/jobs', json={'scenario': 'base'}).json()['id'], state='running')
+    client.__exit__(None, None, None)
+    assert not [one for one in threading.enumerate() if one.name == 'workbench-solve'], 'no worker is left waiting'
+    client.__enter__()
