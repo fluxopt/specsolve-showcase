@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 import mathspec
 import yaml
@@ -42,6 +42,8 @@ from pydantic import (
 PARSING = threading.Lock()
 
 type Value = StrictBool | StrictInt | StrictFloat | StrictStr
+#: What a label may be drawn in, in the order a chart hands them out.
+type Color = Literal['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red']
 
 
 class ProjectError(Exception):
@@ -90,36 +92,73 @@ class Scenario(_File):
 
 
 class Settings(_File):
-    """``project.yaml``. ``sweep`` is a specsolve axis as plain data; without one, a run is a single solve."""
+    """``project.yaml``.
+
+    ``sweep`` is a specsolve axis as plain data; without one, a run is a single
+    solve. ``figures`` names a view with one row per scenario, the numbers the
+    page puts beside each. ``colors`` gives labels of a dimension a colour of
+    their own, as ``{generator: {wind: blue}}``.
+    """
 
     levers: dict[str, Lever] = {}
     sweep: dict[str, Any] | None = None
     solver: Solver = Field(default_factory=Solver)
+    figures: str | None = None
+    colors: dict[str, dict[str, Color]] = {}
 
 
 class Tile(_File):
-    """One view as a table or a chart.
+    """One view, or one entry of the spec, as a table or a chart.
 
-    A chart names the view's columns. ``bar`` stacks what ``color`` tells apart
-    and lies on its side where ``y`` is text, and ``cells`` gives each x and y a
-    colour by the number in ``color``. ``facet`` repeats the chart per label.
+    A chart names columns. ``bar`` stacks what ``color`` tells apart and lies on
+    its side where ``y`` is text, ``grouped`` puts it side by side, and
+    ``cells`` gives each x and y a colour by the number in ``color``. ``facet``
+    repeats the chart per label.
+
+    With ``view``, the columns are the view's. With ``show``, an entry such as
+    ``p`` or ``dual.balance``, they are its dimensions and ``scenario``, and its
+    value is the number drawn, which the tile does not name. Every dimension is
+    then on a channel, held at a label by ``at``, or put together by ``over``.
+    ``at`` with a list keeps those labels.
     """
 
     title: str
-    view: str
-    mark: Literal['table', 'bar', 'line', 'area', 'cells'] = 'table'
+    view: str | None = None
+    show: str | None = None
+    mark: Literal['table', 'bar', 'grouped', 'line', 'area', 'cells'] = 'table'
     x: str | None = None
     y: str | None = None
     color: str | None = None
     facet: str | None = None
+    at: dict[str, Value | Annotated[list[Value], Field(min_length=1)]] = {}
+    over: dict[str, Literal['sum', 'mean']] = {}
     unit: str = ''
     description: str = ''
 
+    @property
+    def drawn(self) -> Self:
+        """The tile with every channel named: an entry's value is the height of a chart, or the colour of its cells."""
+        if self.show is None or self.mark == 'table':
+            return self
+        return self.model_copy(update={self._implied: 'value'})
+
+    @property
+    def _implied(self) -> str:
+        return 'color' if self.mark == 'cells' else 'y'
+
     @model_validator(mode='after')
     def _named(self) -> Self:
+        if (self.view is None) == (self.show is None):
+            raise ValueError("a tile names a view, or an entry of the spec as 'show', and not both")
+        if self.show is None and (self.at or self.over):
+            raise ValueError("'at' and 'over' go with 'show'. Narrow a view in its query")
+        if self.show is not None and getattr(self, self._implied) is not None:
+            raise ValueError(f"the value of '{self.show}' is drawn as {self._implied}, so leave {self._implied} out")
         needed = {'table': [], 'cells': ['x', 'y', 'color']}.get(self.mark, ['x', 'y'])
-        if missing := [channel for channel in needed if getattr(self, channel) is None]:
+        if missing := [channel for channel in needed if getattr(self.drawn, channel) is None]:
             raise ValueError(f"a tile with mark '{self.mark}' names a column as {' and '.join(missing)}")
+        if twice := self.over.keys() & {self.x, self.y, self.color, self.facet}:
+            raise ValueError(f"'{min(twice)}' is on a channel, so it cannot be put together by 'over' as well")
         return self
 
 

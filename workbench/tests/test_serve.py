@@ -47,11 +47,41 @@ def states(client: TestClient) -> dict[str, str]:
     'path',
     [
         'project', 'check', 'status', 'runs', 'jobs', 'dashboards/pathway', 'dashboards/dispatch?year=2045',
-        'compare?one=base&other=no_new_gas', 'model/no_new_gas', 'inputs/base/cap',
+        'compare?one=base&other=no_new_gas', 'model/no_new_gas', 'entries', 'figures', 'changes', 'changes?since=main',
     ],
 )  # fmt: skip
 def test_every_page_is_answered(client, path: str):
     assert client.get(f'/api/{path}').status_code == 200
+
+
+def test_a_tile_is_drawn_and_kept_on_a_board(fresh):
+    client, _ = fresh
+    settled(client, client.post('/api/jobs', json={'scenario': 'base'}).json()['id'])
+    tile = {'title': 'CO2', 'show': 'emissions', 'mark': 'line', 'x': 'year', 'at': {'scenario': 'base'}}
+    drawn = client.post('/api/tile', json={'tile': tile}).json()
+    assert (len(drawn['rows']), drawn['columns']) == (4, {'year': 'number', 'value': 'number'}), 'a row a year'
+    run = client.get('/api/runs').json()[0]['run']
+    again = client.post(
+        '/api/tile', json={'tile': tile | {'at': {}, 'color': 'scenario'}, 'cases': {'now': run}}
+    ).json()
+    assert {row['scenario'] for row in again['rows']} == {'now'}
+    board = {'digest': None, 'title': 'Mine', 'tiles': [{'tile': tile}]}
+    assert client.put('/api/dashboards/mine', json=board).status_code == 204
+    kept = client.get('/api/dashboards/mine').json()
+    assert kept['tiles'][0]['rows'] == drawn['rows']
+    refused = client.put('/api/dashboards/mine', json=board)
+    assert refused.status_code == 422 and 'exists already' in refused.json()['problems'][0]
+    assert (
+        client.put('/api/dashboards/mine', json=board | {'digest': kept['digest'], 'title': 'My own'}).status_code
+        == 204
+    )
+    assert client.get('/api/project').json()['dashboards']['mine'] == 'My own'
+
+
+def test_a_scenario_kept_from_the_page_is_one_like_the_others(fresh):
+    client, _ = fresh
+    assert client.put('/api/scenarios/mine', json={'levers': {'solar_cost': 1}}).status_code == 204
+    assert states(client)['mine'] == 'unsolved'
 
 
 def settled_digits(found: object) -> object:

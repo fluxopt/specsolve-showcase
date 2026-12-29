@@ -37,6 +37,18 @@ def name(text: str) -> str:
     return '"' + text.replace('"', '""') + '"'
 
 
+def table(text: str) -> str:
+    """*text*, a table as ``total`` or as ``dual.balance``, as an SQL identifier."""
+    return '.'.join(map(name, text.split('.', 1)))
+
+
+def note(text: str) -> str:
+    """What the comment above a query says of it."""
+    lines = [line.strip() for line in text.strip().splitlines()]
+    first = next((at for at, line in enumerate(lines) if not line.startswith('--')), len(lines))
+    return ' '.join(line.removeprefix('--').strip() for line in lines[:first])
+
+
 def statement(con: duckdb.DuckDBPyConnection, sql: str) -> str:
     """The one query *sql* is, without its semicolon.
 

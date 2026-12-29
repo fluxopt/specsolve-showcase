@@ -9,6 +9,8 @@ from conftest import PATHWAY
 from workbench import Project
 from workbench.cli import main
 
+SETTINGS = (PATHWAY / 'project.yaml').read_text()
+
 
 def checked(project: Project, capsys: pytest.CaptureFixture) -> list[dict]:
     """What ``workbench check --json`` reports, which exits 1 where it reports anything."""
@@ -64,10 +66,22 @@ def test_a_single_solve_with_dates_and_a_relation_has_no_problem(dispatch, capsy
         pytest.param({'scenarios/base.yaml': 'levers: {co2_policy: strict}'}, "scenarios/base.yaml: lever 'co2_policy' is 'strict'. project.yaml lets it be: none, tightening", id='scenario: a value that is no choice'),
         pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: nope}]'}, 'dashboards/mine.yaml: tiles.0: views/nope.sql does not exist', id='tile: no such view'),
         pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity, mark: line, x: period, y: mw}]'}, "tiles.0: x: views/capacity.sql returns no column 'period'. It returns: scenario, year, generator, mw", id='tile: no such column'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T}]'}, "tiles.0: a tile names a view, or an entry of the spec as 'show', and not both", id='tile: of nothing'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: capacity, at: {year: 2030}}]'}, "tiles.0: 'at' and 'over' go with 'show'", id='tile: a view held at a label'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, y: value}]'}, "tiles.0: the value of 'p' is drawn as y, so leave y out", id='tile: an entry with its value named'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, over: {hour: sum}}]'}, "tiles.0: 'hour' is on a channel, so it cannot be put together by 'over' as well", id='tile: drawn and added up'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: power, mark: line, x: hour}]'}, "tiles.0: show: the spec has no 'power'", id='tile: no such entry'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: balance, mark: line, x: hour}]'}, "tiles.0: show: the spec has no 'balance'. Its price is 'dual.balance'", id='tile: a constraint without its schema'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: generator}]'}, "tiles.0: show: 'generator' is a list of labels, and has no value to draw", id='tile: a dimension'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: emissions, mark: line, x: hour, color: scenario, over: {year: sum}}]'}, "tiles.0: x: emissions has no dimension 'hour'. It has: scenario, year", id='tile: a dimension the entry has not'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: emissions, mark: line, x: year, color: scenario, at: {hour: 1}}]'}, "tiles.0: at: emissions has no dimension 'hour'", id='tile: held at a dimension the entry has not'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\nfilters: {scenario: one}\ntiles: [{title: T, show: total, mark: bar, x: year}]'}, "tiles.0: nothing says what to do with 'generator'", id='tile: a dimension left open'),
+        pytest.param({'project.yaml': SETTINGS.replace('figures: headline', 'figures: nope')}, 'project.yaml: figures: views/nope.sql does not exist', id='figures: no such view'),
+        pytest.param({'views/headline.sql': 'select status from scenarios', 'dashboards/pathway.yaml': None}, "project.yaml: figures: views/headline.sql returns no column 'scenario'", id='figures: rows that belong to no scenario'),
         pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity, mark: line, x: year, y: generator}]'}, "tiles.0: a tile with mark 'line' needs a number as y, and 'generator' is text", id='tile: text drawn as a number'),
         pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity, mark: line, x: year}]'}, "dashboards/mine.yaml: tiles.0: a tile with mark 'line' names a column as y", id='tile: no y'),
         pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity, mark: pie}]'}, 'dashboards/mine.yaml: tiles.0.mark: Input should be', id='tile: no such mark'),
-        pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity}]\nfilters: {period: one}'}, "dashboards/mine.yaml: filters: none of its views returns a column 'period'", id='filter: no such column'),
+        pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity}]\nfilters: {period: one}'}, "dashboards/mine.yaml: filters: none of its tiles has a column 'period'", id='filter: no such column'),
     ],
 )  # fmt: skip
 def test_a_mistake_is_named_by_its_file(pathway, capsys, files: dict, message: str):

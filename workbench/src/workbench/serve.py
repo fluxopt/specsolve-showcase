@@ -2,7 +2,8 @@
 
 It holds nothing of its own but the queue. The project folder is read on every
 request, so an edited file shows at once, and runs are read from ``runs/``, so
-one solved on the command line is there too. It never writes to the project.
+one solved on the command line is there too. It writes dashboards and new
+scenarios into the project, as `saving` does, and nothing else.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import mathspec
 import polars as pl
@@ -25,18 +26,16 @@ from pydantic import BaseModel
 from specsolve.errors import SpecsolveError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from workbench import bindings, dashboards, runs
+from workbench import changes, dashboards, effects, entries, runs, saving, sql
 from workbench.check import check
 from workbench.jobs import Job, Queue
-from workbench.project import Project, ProjectError, Tile, Value
-from workbench.warehouse import Warehouse
+from workbench.project import Project, ProjectError, Scenario, Tile, Value
+from workbench.warehouse import SECONDS, Warehouse
 
 #: Where the built page is, in a checkout and in an installed package alike.
 PAGE = Path(__file__).parent / 'page'
 #: How many rows a table on the page gets. The command line returns them all.
 ROWS = 1_000
-#: How long a query typed into the page may take.
-SECONDS = 30
 
 
 class Ask(BaseModel):
@@ -44,6 +43,18 @@ class Ask(BaseModel):
 
     scenario: str
     levers: dict[str, Value] = {}
+
+
+class Draw(BaseModel):
+    """A tile on its own.
+
+    Attributes:
+        cases: The runs that ``scenario`` tells apart, by the name each goes by
+            on the chart. By default every scenario, with its last run.
+    """
+
+    tile: Tile
+    cases: dict[str, str] | None = None
 
 
 class Select(BaseModel):
@@ -88,6 +99,7 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
             'scenarios': {name: scenario.model_dump() for name, scenario in found.scenarios.items()},
             'views': list(found.views),
             'dashboards': {name: one.title for name, one in found.dashboards.items()},
+            'colors': found.settings.colors,
         }
 
     @app.get('/api/check')
@@ -123,10 +135,35 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
         for column, label in request.query_params.multi_items():
             chosen[column].append(label)
         found = dashboards.read(Project(root), name, chosen, runs=folder)
-        for tile in found['tiles']:
-            if 'rows' in tile:
-                tile |= table(tile['rows'])
-        return found
+        return found | {
+            'tiles': [_drawn(tile) for tile in found['tiles']],
+            'digest': saving.digest(Project(root), name),
+        }
+
+    @app.put('/api/dashboards/{name}', status_code=204)
+    def save_dashboard(name: str, board: saving.Board) -> None:
+        with saving.SAVING:
+            saving.dashboard(Project(root), name, board)
+
+    @app.put('/api/scenarios/{name}', status_code=204)
+    def save_scenario(name: str, scenario: Scenario) -> None:
+        with saving.SAVING:
+            saving.scenario(Project(root), name, scenario)
+
+    @app.post('/api/tile')
+    def tile(asked: Draw) -> dict[str, Any]:
+        cases = asked.cases and {name: runs.find(folder, run) for name, run in asked.cases.items()}
+        return _drawn(dashboards.draw(Warehouse(Project(root), folder, cases), asked.tile))
+
+    @app.get('/api/entries')
+    def model_entries() -> dict[str, Any]:
+        return entries.read(Project(root), folder)
+
+    @app.get('/api/figures')
+    def figures() -> dict[str, Any] | None:
+        found = Project(root)
+        rows = effects.figures(Warehouse(found, folder))
+        return None if rows is None else table(rows) | {'note': sql.note(found.views[found.settings.figures])}
 
     @app.post('/api/query')
     def query(asked: Select) -> dict[str, Any]:
@@ -145,39 +182,23 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
             name: None if rows is None else table(rows.head(ROWS)) | {'height': rows.height}
             for name, rows in found['sources'].items()
         }
-        return found | {'sources': moved, 'objective': table(found['objective'])}
+        effect = effects.read(Project(root), folder, one, other)
+        judged = effect['figures']
+        return found | {
+            'sources': moved,
+            'objective': table(found['objective']),
+            'figures': None if judged is None else table(judged),
+            'moved': [entry | {'at': _named(entry['at'])} for entry in effect['moved']],
+        }
+
+    @app.get('/api/changes')
+    def changed(since: Literal['HEAD', 'main'] = 'HEAD') -> dict[str, Any] | None:
+        return changes.read(Project(root), folder, since)
 
     @app.get('/api/model/{scenario}')
     def model(scenario: str) -> dict[str, Any]:
-        found = Project(root)
-        spec, files = found.case(scenario).spec, bindings.files(found)
-        described = {**spec.dimensions, **spec.parameters, **spec.relations}
-        return {
-            'markdown': mathspec.to_markdown(spec),
-            'yaml': spec.to_yaml(canonical=True),
-            'tables': {
-                'primal': list(spec.program.variables),
-                'dual': list(spec.program.constraints),
-                'expression': list(spec.program.expressions),
-                'source': list(bindings.columns(spec)),
-            },
-            'inputs': [
-                {
-                    'name': name,
-                    'description': getattr(described.get(name), 'description', None) or '',
-                    'file': f'bindings/{files[name].name}' if name in files else None,
-                    'text': files[name].read_text() if name in files else None,
-                }
-                for name in bindings.columns(spec)
-            ],
-        }
-
-    @app.get('/api/inputs/{scenario}/{name}')
-    def inputs(scenario: str, name: str) -> dict[str, Any]:
-        rows = runs.ask(Project(root), scenario).sources.get(name)
-        if rows is None:
-            raise ProjectError(f"The spec of '{scenario}' declares no '{name}'")
-        return table(rows.head(ROWS)) | {'height': rows.height}
+        spec = Project(root).case(scenario).spec
+        return {'markdown': mathspec.to_markdown(spec), 'yaml': spec.to_yaml(canonical=True)}
 
     if (PAGE / 'index.html').is_file():
         app.mount('/', StaticFiles(directory=PAGE, html=True))
@@ -188,6 +209,15 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
             return '<p>The page is not built. Run <code>npm ci && npm run build</code> in workbench/page.'
 
     return app
+
+
+def _drawn(tile: dict[str, Any]) -> dict[str, Any]:
+    return tile | table(tile['rows']) if 'rows' in tile else tile
+
+
+def _named(at: dict[str, Any]) -> dict[str, Any]:
+    """A coordinate as JSON has it, each label as a cell of its own table is."""
+    return table(pl.DataFrame([at]))['rows'][0] if at else {}
 
 
 def table(rows: pl.DataFrame) -> dict[str, Any]:

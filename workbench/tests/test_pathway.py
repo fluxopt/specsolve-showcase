@@ -58,7 +58,9 @@ def test_a_plant_costs_its_annuity_in_every_year_it_stands(solved: tuple[Project
     rows = 'select scenario, year, sum(value) as {0} from scenarios join {0} using (run) group by all'
     built, ran = (query(project, rows.format(name), runs=runs) for name in ('capex', 'opex'))
     years = built['year'].unique()
-    standing = built.with_columns(years=pl.col('year').map_elements(lambda y: (years >= y).sum(), return_dtype=pl.Int64))
+    standing = built.with_columns(
+        years=pl.col('year').map_elements(lambda y: (years >= y).sum(), return_dtype=pl.Int64)
+    )
     paid = standing.group_by('scenario').agg((pl.col('capex') * pl.col('years')).sum())
     whole = dict(paid.join(ran.group_by('scenario').agg(pl.col('opex').sum()), on='scenario')
                  .select('scenario', pl.col('capex') + pl.col('opex')).iter_rows())  # fmt: skip

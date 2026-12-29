@@ -3,10 +3,9 @@ description: How the fleet runs in each typical day, hour by hour.
 filters: {scenario: one, year: one}
 tiles:
   - title: Output
-    view: dispatch
+    show: p
     mark: area
     x: hour
-    y: mw
     color: generator
     facet: day
     unit: MW

@@ -8,17 +8,15 @@ tiles:
     x: cost
     y: scenario
   - title: Emissions
-    view: emissions_path
+    show: emissions
     mark: line
     x: year
-    y: emissions
     color: scenario
     unit: tonnes a year
   - title: Standing capacity
-    view: capacity
+    show: total
     mark: bar
     x: year
-    y: mw
     color: generator
     facet: scenario
     unit: MW

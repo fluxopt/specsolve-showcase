@@ -17,7 +17,7 @@ A name without its schema is looked up in that order, duals apart: ``p`` is
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import duckdb
@@ -25,9 +25,13 @@ import polars as pl
 
 from workbench import bindings, sql
 from workbench.project import Case, Project, ProjectError
-from workbench.runs import Run, every
+from workbench.runs import Run, every, last
 
 SCHEMAS = {'primal': 'answer/primal', 'dual': 'answer/dual', 'expression': 'answer/expression', 'source': 'sources'}
+#: Where a name without its schema is looked up, in order.
+SEARCHED = ['primal', 'expression', 'source']
+#: How long a query that the page asks for may take.
+SECONDS = 30
 SOLVES = {'termination_condition': pl.String, 'objective': pl.Float64, 'solved_at': pl.Datetime('us', 'UTC')}
 
 
@@ -49,16 +53,26 @@ def query(project: Project, text: str, *, runs: Path) -> pl.DataFrame:
 class Warehouse:
     """The runs as they are now, for one query or several.
 
+    Args:
+        project: The project folder, for its views.
+        runs: The folder of runs.
+        cases: The runs that ``scenarios`` has, by the name each goes by there.
+            By default every label that asked, with the run that answered it last.
+
     Raises:
         ProjectError: No run to query.
+
+    Attributes:
+        order: The scenarios as the project's files name them, or the *cases* as they were given.
     """
 
-    def __init__(self, project: Project, runs: Path) -> None:
+    def __init__(self, project: Project, runs: Path, cases: Mapping[str, Run] | None = None) -> None:
         self.project, self.runs, self.known = project, runs, every(runs)
         if not self.known:
             raise ProjectError(f'{runs} has no run yet. Solve one first: workbench run')
         self._con, self._defined = _connection(runs), set()
-        _create(self._con, 'scenarios', _scenarios(project, self.known))
+        self.order = list(project.scenarios if cases is None else cases)
+        _create(self._con, 'scenarios', _scenarios(project, _latest(self.known) if cases is None else cases))
         _solves(self._con, runs, self.known, bindings.sliced(project))
 
     def query(self, text: str, *, limit: int | None = None, seconds: float | None = None) -> pl.DataFrame:
@@ -103,11 +117,17 @@ class Warehouse:
             )
 
 
-def check(project: Project, case: Case, sources: dict[str, pl.Schema]) -> tuple[list[str], dict[str, pl.Schema]]:
-    """Every view that names a table or a column that *case* does not have, and the columns of the other views.
+def check(
+    project: Project, case: Case, sources: dict[str, pl.Schema]
+) -> tuple[list[str], dict[str, pl.Schema], dict[str, pl.Schema]]:
+    """Every view that names a table or a column that *case* does not have, and the columns of the others.
 
     Each view is bound over empty tables in the shapes the spec declares, so
     nothing is solved and no row is read.
+
+    Returns:
+        The problems, the columns of each view without one, and the columns of
+        each table, by its name with its schema.
     """
     slices = bindings.sliced(project)
     key = next(({slices: found[slices]} for found in sources.values() if slices in found), {})
@@ -120,7 +140,7 @@ def check(project: Project, case: Case, sources: dict[str, pl.Schema]) -> tuple[
     } | {('source', name): dict(found) for name, found in sources.items()}
 
     con = _connection(project.root / 'views')
-    _create(con, 'scenarios', _scenarios(project, []))
+    _create(con, 'scenarios', _scenarios(project, {}))
     _create(con, 'solves', pl.DataFrame(schema={'run': pl.String, **key, **SOLVES}))
     for (schema, table), shape in shapes.items():
         _create(con, f'{schema}.{sql.name(table)}', pl.DataFrame(schema={**shape, 'run': pl.String}))
@@ -132,7 +152,7 @@ def check(project: Project, case: Case, sources: dict[str, pl.Schema]) -> tuple[
             columns[name] = con.sql(asked).limit(0).pl().schema
         except (duckdb.Error, ProjectError) as error:
             problems.append(f'views/{name}.sql: {str(error).splitlines()[0]}')
-    return problems, columns
+    return problems, columns, {f'{schema}.{table}': pl.Schema(shape) for (schema, table), shape in shapes.items()}
 
 
 def _connection(folder: Path) -> duckdb.DuckDBPyConnection:
@@ -140,7 +160,7 @@ def _connection(folder: Path) -> duckdb.DuckDBPyConnection:
     con = duckdb.connect()
     for schema in SCHEMAS:
         con.execute(f'create schema {schema}')
-    con.execute("set search_path = 'main,primal,expression,source'")
+    con.execute(f"set search_path = 'main,{','.join(SEARCHED)}'")
     sql.lock(con, folder)
     return con
 
@@ -168,7 +188,7 @@ def _define(
                 con.execute(f'create view main.{sql.name(name)} as {text}')
                 defined.add(('', name))
             continue
-        for candidate in [schema] if schema else ['primal', 'expression', 'source']:
+        for candidate in [schema] if schema else SEARCHED:
             if candidate in SCHEMAS and (candidate, name) not in defined:
                 stored(candidate, name)
                 defined.add((candidate, name))
@@ -192,16 +212,20 @@ def _parquet(files: list[str]) -> str:
     return f'read_parquet([{", ".join(map(sql.quoted, files))}], union_by_name = true)'
 
 
-def _scenarios(project: Project, known: list[Run]) -> pl.DataFrame:
-    """One row per scenario label, for the run that answered it last, with its levers as one struct."""
-    levers = {name: pl.Series([lever.default]).dtype for name, lever in project.settings.levers.items()}
+def _latest(known: list[Run]) -> dict[str, Run]:
+    """Every scenario label, with the run that answered it last."""
     every_ask = [(asked.at, label, one) for one in known for label, asked in one.asked.items()]
-    latest = {label: one for _, label, one in sorted(every_ask, key=lambda ask: ask[0])}
+    return {label: one for _, label, one in sorted(every_ask, key=lambda ask: ask[0])}
+
+
+def _scenarios(project: Project, cases: Mapping[str, Run]) -> pl.DataFrame:
+    """One row per case, with its levers as one struct."""
+    levers = {name: pl.Series([lever.default]).dtype for name, lever in project.settings.levers.items()}
     rows = [
         {'scenario': label, 'run': one.run, 'status': one.status, 'commit': asked.commit, 'asked_at': asked.at}
         | ({'levers': {name: asked.levers.get(name) for name in levers}} if levers else {})
-        for label, one in sorted(latest.items())
-        for asked in [one.asked[label]]
+        for label, one in sorted(cases.items())
+        for asked in [one.asked.get(label) or last(one)]
     ]
     text = dict.fromkeys(['scenario', 'run', 'status', 'commit', 'asked_at'], pl.String)
     return pl.DataFrame(rows, schema=text | ({'levers': pl.Struct(levers)} if levers else {}), strict=False)

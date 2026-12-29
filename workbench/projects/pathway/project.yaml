@@ -6,3 +6,7 @@ levers:
 
 # One solve per investment period. Each inherits the fleet the last one left standing.
 sweep: {each: label, dim: year, carry: {existing: total}}
+
+# The view the page puts beside each scenario: a row per scenario, the first number shown first.
+figures: headline
+colors: {generator: {solar: yellow, wind: blue, gas: teal}}

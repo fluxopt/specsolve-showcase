@@ -166,6 +166,11 @@ def every(runs: Path) -> list[Run]:
     return sorted(found, key=lambda one: max(asked.at for asked in one.asked.values()))
 
 
+def last(one: Run) -> Asked:
+    """Who asked for *one* last."""
+    return max(one.asked.values(), key=lambda asked: asked.at)
+
+
 def find(runs: Path, named: str) -> Run:
     """The run a scenario label asked for last, or the run whose digest starts with *named*.
 
@@ -195,7 +200,7 @@ def compare(runs: Path, one: str, other: str) -> dict[str, Any]:
         as one row per solve.
     """
     a, b = find(runs, one), find(runs, other)
-    asked = [found.asked.get(named) or list(found.asked.values())[-1] for found, named in ((a, one), (b, other))]
+    asked = [found.asked.get(named) or last(found) for found, named in ((a, one), (b, other))]
     levers = {name: tuple(one_.levers.get(name) for one_ in asked) for name in asked[0].levers | asked[1].levers}
     with PARSING:
         specs = [mathspec.to_spec(runs / found.run / 'spec.yaml') for found in (a, b)]

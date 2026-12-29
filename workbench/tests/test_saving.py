@@ -1,0 +1,132 @@
+"""What the page writes is a file a person would have written, and nothing but the change."""
+
+import difflib
+from pathlib import Path
+
+import pytest
+
+from workbench import Project, ProjectError, saving
+from workbench.project import Scenario, Tile
+
+BOARD = """\
+# What the board meeting looks at.
+title: Mine
+filters: {scenario: many}   # every case that is ticked
+tiles:
+  # The first question anyone asks.
+  - {title: Cost, view: headline, mark: bar, x: cost, y: scenario}
+
+  - title: Emissions   # tonnes
+    show: emissions
+    mark: line
+    x: year
+    color: scenario
+"""
+NEW = Tile(title='Winter: noon', show='p', mark='bar', x='generator', facet='scenario',
+           at={'year': 2045, 'day': 'winter', 'hour': 12})  # fmt: skip
+
+
+@pytest.fixture
+def mine(pathway) -> Path:
+    return pathway({'dashboards/mine.yaml': BOARD}).root
+
+
+def save(root: Path, tiles, *, title: str = 'Mine', name: str = 'mine', digest: str | None = 'read', **more) -> None:
+    project = Project(root)
+    digest = saving.digest(project, name) if digest == 'read' else digest
+    saving.dashboard(project, name, saving.Board(digest=digest, title=title, tiles=tiles, **more))
+
+
+def kept(root: Path) -> list[saving.Placed]:
+    return [saving.Placed(was=at, tile=tile) for at, tile in enumerate(Project(root).dashboards['mine'].tiles)]
+
+
+def changed(root: Path) -> list[str]:
+    now = (root / 'dashboards' / 'mine.yaml').read_text()
+    return [line for line in difflib.ndiff(BOARD.splitlines(), now.splitlines()) if line[0] in '+-']
+
+
+def test_a_board_saved_as_it_was_is_the_same_file(mine):
+    save(mine, kept(mine))
+    assert (mine / 'dashboards' / 'mine.yaml').read_text() == BOARD
+
+
+def test_a_new_tile_is_all_that_changes(mine):
+    save(mine, [*kept(mine), saving.Placed(tile=NEW)])
+    assert changed(mine) == [
+        "+   - title: 'Winter: noon'",
+        '+     show: p',
+        '+     mark: bar',
+        '+     x: generator',
+        '+     facet: scenario',
+        '+     at: {year: 2045, day: winter, hour: 12}',
+    ], 'one key a line, and the comments stay'
+    assert Project(mine).dashboards['mine'].tiles[-1] == NEW
+
+
+def test_a_renamed_tile_keeps_its_comment(mine):
+    cost, emissions = kept(mine)
+    renamed = emissions.tile.model_copy(update={'title': 'CO2'})
+    save(mine, [cost, saving.Placed(was=1, tile=renamed)])
+    assert {line.split('#')[0].rstrip() for line in changed(mine)} == {'-   - title: Emissions', '+   - title: CO2'}
+    assert '# tonnes' in (mine / 'dashboards' / 'mine.yaml').read_text()
+
+
+def test_tiles_trade_places_and_one_goes(mine):
+    cost, emissions = kept(mine)
+    save(mine, [emissions, cost])
+    assert [tile.title for tile in Project(mine).dashboards['mine'].tiles] == ['Emissions', 'Cost']
+    save(mine, kept(mine)[:1])
+    assert [tile.title for tile in Project(mine).dashboards['mine'].tiles] == ['Emissions']
+
+
+def test_a_key_a_tile_no_longer_needs_goes(mine):
+    cost, _ = kept(mine)
+    save(mine, [cost, saving.Placed(was=1, tile=Tile(title='Emissions', show='emissions', mark='table'))])
+    assert Project(mine).dashboards['mine'].tiles[1] == Tile(title='Emissions', show='emissions')
+
+
+def test_a_new_board_is_a_new_file(mine):
+    save(mine, [saving.Placed(tile=NEW)], name='winter', title='Winter', digest=None, filters={'scenario': 'many'})
+    found = Project(mine).dashboards['winter']
+    assert (found.title, found.filters, found.tiles) == ('Winter', {'scenario': 'many'}, [NEW])
+
+
+@pytest.mark.parametrize(
+    ('asked', 'message'),
+    [
+        pytest.param({'digest': 'old'}, 'has changed since this page read it', id='a file edited in between'),
+        pytest.param({'digest': None}, 'exists already', id='a new board over an old one'),
+        pytest.param({'name': 'gone', 'digest': 'old'}, 'is not there any more', id='a file deleted in between'),
+        pytest.param({'name': '../project', 'digest': None}, 'cannot be the name of a file', id='a path for a name'),
+        pytest.param({'tiles': []}, 'at least 1 item', id='a board of nothing'),
+        pytest.param({'name': 'new', 'digest': None, 'filters': {'year': 'some'}}, "'one' or 'many'", id='a filter there is none of'),
+    ],
+)  # fmt: skip
+def test_what_is_refused_leaves_every_file_as_it_was(mine, asked: dict, message: str):
+    before = {file: file.read_bytes() for file in mine.rglob('*') if file.is_file()}
+    with pytest.raises(ProjectError, match=message):
+        save(mine, asked.pop('tiles', kept(mine)), **asked)
+    assert {file: file.read_bytes() for file in mine.rglob('*') if file.is_file()} == before
+
+
+def test_a_scenario_is_saved_as_a_new_file(mine):
+    one = Scenario(description='solar: cheap', levers={'solar_cost': 0.7}, patches=['no_new_gas'])
+    saving.scenario(Project(mine), 'mine', one)
+    assert Project(mine).scenarios['mine'] == one
+
+
+@pytest.mark.parametrize(
+    ('name', 'one', 'message'),
+    [
+        pytest.param('base', {}, 'exists already', id='taken'),
+        pytest.param('a/b', {}, 'cannot be the name of a file', id='a path'),
+        pytest.param('mine', {'levers': {'nope': 1}}, "no lever 'nope'", id='no such lever'),
+        pytest.param('mine', {'patches': ['nope']}, 'patches/nope.yaml does not exist', id='no such patch'),
+    ],
+)
+def test_a_scenario_that_is_refused_leaves_no_file(mine, name: str, one: dict, message: str):
+    before = {file: file.read_bytes() for file in (mine / 'scenarios').iterdir()}
+    with pytest.raises(ProjectError, match=message):
+        saving.scenario(Project(mine), name, Scenario(**one))
+    assert {file: file.read_bytes() for file in (mine / 'scenarios').iterdir()} == before

@@ -17,7 +17,8 @@ def test_a_filter_keeps_the_rows_of_its_labels_and_every_label_its_place(solved)
     project, runs = solved
     found = read(project, runs, 'dispatch', scenario=['carbon_cap'], year=['2040'])
     output = found['tiles'][0]['rows']
-    assert output.select('scenario', 'year').unique().rows() == [('carbon_cap', 2040)]
+    price = found['tiles'][1]['rows']
+    assert price.select('scenario', 'year').unique().rows() == [('carbon_cap', 2040)]
     assert output.height == 3 * 24 * 3, 'one row per day, hour and generator'
     assert found['labels']['day'] == ['winter', 'shoulder', 'summer'], 'days come in the order of their binding'
     assert found['filters'][0]['options'] == list(project.scenarios), 'a filter offers every scenario that has run'
