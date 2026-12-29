@@ -63,6 +63,13 @@ def pathway(tmp_path: Path) -> Callable[[dict[str, str | None]], Project]:
 
 
 @pytest.fixture
+def regions(tmp_path: Path) -> Callable[[dict[str, str | None]], Project]:
+    """A copy of the year in ten regions, with some of its files changed."""
+    shutil.copytree(PATHWAY.parent / 'regions', tmp_path / 'regions', ignore=shutil.ignore_patterns('runs'))
+    return lambda files: write(tmp_path / 'regions', files)
+
+
+@pytest.fixture
 def dispatch(tmp_path: Path) -> Callable[[dict[str, str | None]], Project]:
     """The dispatch project, with some of its files changed."""
     return lambda files: write(tmp_path / 'dispatch', DISPATCH | files)

@@ -45,6 +45,19 @@ tiles:
     color: tech
     facet: scenario
     over: {snapshot: sum}
+  - title: Where the energy comes from
+    show: p
+    mark: map
+    x: bus
+    color: tech
+    facet: scenario
+    over: {snapshot: sum}
+  - title: Price by region
+    show: dual.balance
+    mark: map
+    x: bus
+    facet: scenario
+    over: {snapshot: mean}
   - title: Fuel bill
     show: spend
     mark: bar

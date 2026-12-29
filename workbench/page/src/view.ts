@@ -14,8 +14,8 @@ export const BLANK: Tile = {
   at: {}, range: {}, every: {}, over: {}, duration: null, axis: null, order: null, unit: '', description: '', place: { left: null, width: null, height: null },
 } // prettier-ignore
 
-/** `duration` is the curve of what is sorted, and `days` has the hours of a day down and the days across. */
-export type Drawn = 'area' | 'line' | 'duration' | 'bar' | 'cells' | 'days' | 'table'
+/** `duration` is the curve of what is sorted, `days` has the hours of a day down and the days across, and `map` has what is across at its places. */
+export type Drawn = 'area' | 'line' | 'duration' | 'bar' | 'cells' | 'days' | 'map' | 'table'
 export type Channel = 'x' | 'color' | 'facet'
 export const CHANNELS: Channel[] = ['x', 'color', 'facet']
 
@@ -48,11 +48,11 @@ export interface Scope extends Kept {
 }
 
 const SCENARIO = 'scenario'
-const ORDER: Drawn[] = ['area', 'line', 'duration', 'bar', 'cells', 'days', 'table']
+const ORDER: Drawn[] = ['area', 'line', 'duration', 'bar', 'cells', 'days', 'map', 'table']
 const COLOURS = 8
 const PANELS = 4
 /** How many steps of a scale fit where, by the mark for what runs across. */
-const ROOM: Record<Drawn, number> = { area: 800, line: 800, duration: Infinity, cells: 370, days: 370, table: 370, bar: 60 }
+const ROOM: Record<Drawn, number> = { area: 800, line: 800, duration: Infinity, cells: 370, days: 370, map: 370, table: 370, bar: 60 }
 const DOWN = 60
 const APART = 12
 /** How many numbers the server draws at most. */
@@ -89,9 +89,31 @@ export function lasting(view: View, scope: Scope): View {
   return { ...view, mark: 'duration', sorted, color: kept(view.color), facet: kept(view.facet) }
 }
 
-/** Whether what colour tells apart adds up: the output of two technologies does, and two scenarios, prices or peaks do not. */
-export const stacks = (view: View, { entry }: Scope) =>
-  view.color !== null && entry.usual[view.color]?.how === 'sum' && !Object.values(view.over).some((how) => how === 'max' || how === 'min')
+/** Whether what colour tells apart adds up: the output of two technologies does, and two scenarios, prices, peaks or means of a day do not. */
+export function stacks(view: View, scope: Scope): boolean {
+  const { color, over } = view
+  if (color === null || scope.entry.usual[color]?.how !== 'sum' || Object.values(over).some((how) => how === 'max' || how === 'min')) return false
+  return over[color] === 'sum' || stepping(view, scope, color).on === null
+}
+
+/** The dimension of *view* that a map knows the places of: the one across, or else the first of its entry. */
+const placed = ({ x }: View, { entry, dims }: Scope) => [x, ...entry.dims].find((dim) => dim !== null && dims[dim]?.placed) ?? null
+
+/**
+ * *view* on a map: a circle for each label that has a place, and what colour told apart as its slices if that adds up.
+ *
+ * What does not gets a panel each, the cases before all else. What is then left is put together, as its maths has it.
+ * `settled` has to take off what stands on two channels.
+ */
+export function mapped(view: View, scope: Scope): View {
+  const x = placed(view, scope)
+  const beside = [view.facet, view.color]
+  const color = view.color === null ? null : (beside.findLast((dim) => stacks({ ...view, color: dim }, scope)) ?? null)
+  const left = [...beside, ...across(view)].filter((dim) => dim !== null && dim !== x)
+  const facet = left.includes(SCENARIO) ? SCENARIO : (beside.find((dim) => left.includes(dim)) ?? null)
+  const over = Object.fromEntries(left.flatMap((dim) => (dim !== facet && scope.entry.usual[dim!] ? [[dim, scope.entry.usual[dim!]!.how]] : [])))
+  return { ...view, mark: 'map', x, color, facet, over: { ...view.over, ...over } }
+}
 
 /** Whether *dim* is a scale so long that a reader looks at a part of it, or in steps. */
 export const isLong = (scope: Scope, dim: string) => isOrdered(scope, dim) && scope.dims[dim]!.labels.length > DOWN
@@ -133,6 +155,7 @@ export function marks(view: View, scope: Scope): Drawn[] {
     'bar',
     ...(view.color ? (['cells'] as const) : []),
     ...(view.color === null && isDaily(scope, view.x) ? (['days'] as const) : []),
+    ...(scope.dims[view.x ?? '']?.placed && (view.color === null || stacks(view, scope)) ? (['map'] as const) : []),
     'table',
   ]
 }
@@ -140,12 +163,13 @@ export function marks(view: View, scope: Scope): Drawn[] {
 /** The marks that a click can draw *view* as: those that say something true of it as it is, or once colour is free. */
 export const choices = (view: View, scope: Scope): Drawn[] => {
   const [now, free] = [marks(view, scope), marks({ ...view, color: null }, scope)]
-  return ORDER.filter((mark) => now.includes(mark) || (mark === 'days' && free.includes(mark)))
+  return ORDER.filter((mark) => now.includes(mark) || (mark === 'days' && free.includes(mark)) || (mark === 'map' && placed(view, scope)))
 }
 
 /** *view* drawn as *mark*, which moves what is in its way: hours run down in place of a colour, which gets a panel each. */
 export function drawnAs(view: View, mark: Drawn, scope: Scope): View {
   if (mark === 'duration') return settled(lasting(view, scope), scope)
+  if (mark === 'map') return settled(mapped(view, scope), scope)
   return settled(mark === 'days' ? { ...view, mark, color: null, facet: view.facet ?? view.color } : { ...view, mark }, scope)
 }
 
@@ -205,7 +229,7 @@ export function settled(view: View, scope: Scope, just: string | null = null): V
   if (compared && !taken.has(SCENARIO)) {
     if (SCENARIO in view.at) held(SCENARIO)
     else if (next.x === null && entry.dims.length === 0) next.x = SCENARIO
-    else if (next.color === null && view.mark !== 'days') next.color = SCENARIO
+    else if (next.color === null && view.mark !== 'days' && view.mark !== 'map') next.color = SCENARIO
     else next.facet = SCENARIO
   }
   if (next.x === null) {

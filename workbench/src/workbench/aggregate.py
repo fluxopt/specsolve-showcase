@@ -66,6 +66,7 @@ class Drawn:
         mind: What a reader has to know to read them right.
         unit: What the numbers are in, or ``''`` where project.yaml does not say enough to know.
         lasting: What the ``duration`` of a duration curve is in, or ``''`` where it counts labels.
+        rate: Whether the maths has it as a price or a share, two of which come to nothing together.
     """
 
     rows: pl.DataFrame
@@ -73,6 +74,7 @@ class Drawn:
     mind: list[str]
     unit: str
     lasting: str
+    rate: bool
 
 
 def draw(warehouse: Warehouse, tile: Tile, kept: Mapping[str, Sequence[Any]], limit: int | None) -> Drawn:
@@ -125,6 +127,11 @@ class _Entry:
         return {dim: by for dim, by in found if dim in self.dims and by not in named}
 
     def drawn(self, limit: int | None) -> Drawn:
+        if self.tile.mark == 'map' and self.tile.color is not None and not self._is_whole(self.tile.color):
+            raise ProjectError(
+                f'The numbers of {self._name} do not add up over {self.tile.color}, so a pie of them is no whole. '
+                'Give each a map of its own with facet, or hold one'
+            )
         columns = [dim for dim in self.dims if dim == self.slices and dim not in self.moving]
         columns = ['scenario', 'run', *columns, *(dim for dim in self.moving if dim != 'scenario')]
         text, mind = self._picked(columns), self._cautions()
@@ -144,7 +151,22 @@ class _Entry:
             mind += uncounted
         rows = self.warehouse.query(f'select {_list(drawn)} from ({text}) order by all', limit=limit, seconds=SECONDS)
         unit, unknown = self._unit()
-        return Drawn(rows, self._said(unit), [*mind, *unknown], unit, lasts)
+        return Drawn(rows, self._said(unit), [*mind, *unknown], unit, lasts, self._never_adds(self.tile.x))
+
+    def _is_whole(self, color: str) -> bool:
+        """Whether the numbers of the labels of *color* come to something together, as those of two days' means do not."""
+        dim = self.parts.get(color, color)
+        return (
+            not self._never_adds(dim)
+            and self.how.get(dim, 'sum') == 'sum'
+            and not {'max', 'min'} & set(self.how.values())
+        )
+
+    def _never_adds(self, dim: str | None) -> bool:
+        """Whether the maths says that the numbers of two labels of *dim* do not add up."""
+        handed = nature.handed(self.warehouse.project.settings.sweep)
+        found = [one.usual(self.table, dim, handed) for one in self.natures]
+        return any(usual is not None and usual.how != 'sum' for usual in found)
 
     def _sorted(self, text: str, columns: list[str]) -> str:
         """*text* as duration curves: each number with how long there is one as high as it.

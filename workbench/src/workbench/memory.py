@@ -18,7 +18,7 @@ from typing import Any
 #: The files and folders that make a scenario's question. Any other one changes what is drawn, and no answer.
 ASKING = ('project.yaml', 'model.yaml', 'data', 'bindings', 'patches', 'scenarios')
 #: And with those that say what is drawn.
-DRAWING = (*ASKING, 'views', 'dashboards')
+DRAWING = (*ASKING, 'places', 'views', 'dashboards')
 
 
 class _Answer:

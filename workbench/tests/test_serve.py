@@ -298,3 +298,6 @@ def test_a_board_is_drawn_again_only_once_its_files_or_the_runs_change(fresh, mo
     view.write_text(view.read_text().replace('sum(', '2 * sum('))
     rows, times = cost()
     assert (times, rows[0]['cost'] / first[0]['cost']) == (1, pytest.approx(2)), 'and so is the edited view'
+    (root / 'places').mkdir()
+    (root / 'places' / 'generator.sql').write_text('select 1')
+    assert cost()[1] == 1, 'and a place that is written, for the maps'

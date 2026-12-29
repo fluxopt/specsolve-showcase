@@ -5,6 +5,7 @@
     patches/*.yaml     changes to the spec, laid over it by the scenarios that name them
     data/*             raw tables, csv or parquet
     bindings/*         one query per name the spec declares, .sql or .py
+    places/*.sql       where the labels of a dimension are, for a map
     scenarios/*.yaml   levers and patches, by name
     views/*.sql        queries over the runs
     dashboards/*.yaml  views as tables and charts
@@ -190,6 +191,9 @@ class Tile(_File):
     ``{snapshot: day}`` or ``{hour: 24}``, and draws the average of each, or
     what ``over`` says of it.
 
+    ``map`` has a circle at the place of each ``x``, which ``places/<x>.sql``
+    says. ``color`` makes it a pie, so the numbers of a circle add up.
+
     With ``summary``, it is one the page knows how to make: ``figures``, the key
     figures of every scenario side by side, or ``differences``, what each of the
     others sets and does otherwise than the first.
@@ -216,7 +220,7 @@ class Tile(_File):
     summary: Literal['figures', 'differences'] | None = None
     view: str | None = None
     show: str | None = None
-    mark: Literal['table', 'bar', 'grouped', 'line', 'area', 'cells'] = 'table'
+    mark: Literal['table', 'bar', 'grouped', 'line', 'area', 'cells', 'map'] = 'table'
     x: str | None = None
     y: str | None = None
     color: str | None = None
@@ -253,8 +257,8 @@ class Tile(_File):
     def _reaching(self) -> Self:
         if self.axis is None:
             return self
-        if self.mark == 'table':
-            raise ValueError("a table has no 'axis'")
+        if self.mark in ('table', 'map'):
+            raise ValueError(f"a {self.mark} has no 'axis'")
         low, high = self.axis
         if low is not None and high is not None and low >= high:
             raise ValueError(f'axis: {low} is not below {high}')
@@ -314,6 +318,10 @@ class Tile(_File):
             )
         if off := self.every.keys() - channels:
             raise ValueError(f"'every' cuts '{min(off)}' into steps to draw, so name it as x, y, color or facet")
+        if self.mark == 'map' and self.color == 'scenario':
+            raise ValueError(
+                'a pie has the parts of a whole, and scenarios are alternatives. Give each a map of its own with facet'
+            )
         if self.over.get('scenario') == 'sum':
             raise ValueError('scenarios are alternatives, so they do not add up')
         if both := self.range.keys() & self.at.keys():

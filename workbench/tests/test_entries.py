@@ -53,6 +53,7 @@ def test_what_a_condition_a_bound_and_a_price_name_counts_as_used(dispatch, tmp_
         'description': '',
         'labels': [],
         'stands': None,
+        'placed': False,
     }, 'nothing has run yet'
 
 

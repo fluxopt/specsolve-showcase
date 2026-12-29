@@ -5,7 +5,7 @@ from __future__ import annotations
 import polars as pl
 from mathspec.spec import Spec
 
-from workbench import bindings, dashboards, warehouse
+from workbench import bindings, dashboards, places, warehouse
 from workbench.project import Project, ProjectError
 
 
@@ -14,11 +14,11 @@ def check(project: Project) -> dict[str, list[str]]:
     try:
         scenarios, unread, _ = list(project.scenarios), set(bindings.files(project)), project.dashboards
         unmeasured, prices, first = set(project.settings.units), set(), project.settings.reference
+        found: dict[str, list[str]] = {problem: [] for problem in places.check(project)}
     except ProjectError as error:
         return {problem: [] for problem in error.problems}
     if first is not None and first not in scenarios:
         return {f'project.yaml: reference: scenarios/{first}.yaml does not exist': []}
-    found: dict[str, list[str]] = {}
     for scenario in scenarios:
         try:
             case = project.case(scenario)

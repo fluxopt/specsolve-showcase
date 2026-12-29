@@ -65,15 +65,7 @@ class Bindings:
         self.project, self.case = project, case
         self.files, self.slices = files(project), sliced(project)
         self.schemas: dict[str, pl.Schema] = {}
-        self._con = duckdb.connect()
-        self._con.execute('create schema raw')
-        for name, file in _by_name(project.root / 'data', READERS).items():
-            reader, _ = READERS[file.suffix]
-            try:
-                self._con.execute(f'create view raw.{sql.name(name)} as from {reader}({sql.quoted(file.as_posix())})')
-            except duckdb.Error as error:
-                raise ProjectError(f'data/{file.name}: {str(error).splitlines()[0]}') from error
-        sql.lock(self._con, project.root / 'data')
+        self._con = raw(project)
 
     def check(self) -> list[str]:
         """Every problem in the bindings the case's spec needs."""
@@ -133,9 +125,27 @@ class Bindings:
         return self._con.sql(f'select * from (\n{query}\n) {limit}', params=values).pl().lazy()
 
     def _python(self, name: str) -> pl.LazyFrame:
-        data = _by_name(self.project.root / 'data', READERS)
+        data = by_name(self.project.root / 'data', READERS)
         raw = {table: READERS[file.suffix][1](file) for table, file in data.items()}
         return runpy.run_path(str(self.files[name]))[name](raw, dict(self.case.levers)).lazy()
+
+
+def raw(project: Project) -> duckdb.DuckDBPyConnection:
+    """A DuckDB with every table under ``data/`` as ``raw.<table>``, that reads nothing else.
+
+    Raises:
+        ProjectError: A table that DuckDB cannot read.
+    """
+    con = duckdb.connect()
+    con.execute('create schema raw')
+    for name, file in by_name(project.root / 'data', READERS).items():
+        reader, _ = READERS[file.suffix]
+        try:
+            con.execute(f'create view raw.{sql.name(name)} as from {reader}({sql.quoted(file.as_posix())})')
+        except duckdb.Error as error:
+            raise ProjectError(f'data/{file.name}: {str(error).splitlines()[0]}') from error
+    sql.lock(con, project.root / 'data')
+    return con
 
 
 def files(project: Project) -> dict[str, Path]:
@@ -144,10 +154,10 @@ def files(project: Project) -> dict[str, Path]:
     Raises:
         ProjectError: A name with both a ``.sql`` and a ``.py``.
     """
-    return _by_name(project.root / 'bindings', ['.sql', '.py'])
+    return by_name(project.root / 'bindings', ['.sql', '.py'])
 
 
-def _by_name(folder: Path, suffixes: Iterable[str]) -> dict[str, Path]:
+def by_name(folder: Path, suffixes: Iterable[str]) -> dict[str, Path]:
     """Each file in *folder* with one of *suffixes*, by its name without it. Any other file is left alone."""
     found: dict[str, Path] = {}
     for file in sorted(folder.glob('*')):

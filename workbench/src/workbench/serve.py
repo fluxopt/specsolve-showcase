@@ -26,7 +26,7 @@ from pydantic import BaseModel
 from specsolve.errors import SpecsolveError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from workbench import changes, dashboards, effects, entries, runs, saving, sql
+from workbench import changes, dashboards, effects, entries, places, runs, saving, sql
 from workbench.check import check
 from workbench.jobs import Job, Queue
 from workbench.memory import DRAWING, Memory
@@ -192,10 +192,15 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
         warehouse, tile = Warehouse(Project(root), folder), asked.tile
         most = dashboards.ROWS if tile else ROWS
         found = warehouse.query(asked.sql, limit=most + 1, seconds=SECONDS)
-        problem = dashboards.problem(tile, found) if tile else None
+        problem, placed = dashboards.problem(tile, found) if tile else None, {}
+        if tile and tile.mark == 'map' and not problem:
+            try:
+                placed = {'places': places.read(warehouse.project, tile.x)}
+            except ProjectError as error:
+                problem = str(error)
         labels = dashboards.labels(warehouse, tile, found) if tile and not problem else {}
         shown = found.head(ROWS if problem else most)
-        return table(shown) | {'more': found.height > shown.height, 'problem': problem, 'labels': labels}
+        return table(shown) | {'more': found.height > shown.height, 'problem': problem, 'labels': labels} | placed
 
     @app.get('/api/compare')
     def compare(one: str, other: str) -> dict[str, Any]:

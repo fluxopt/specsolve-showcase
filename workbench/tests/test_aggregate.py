@@ -10,7 +10,7 @@ import polars as pl
 import pytest
 from conftest import DISPATCH, PATHWAY, write
 
-from workbench import Project, dashboards, run
+from workbench import Project, dashboards, entries, run
 from workbench.project import Tile
 from workbench.runs import find
 from workbench.warehouse import Warehouse
@@ -65,6 +65,7 @@ SEASONS = {
         from (select unnest(range(timestamp '2030-01-01 05:00', timestamp '2030-01-03 17:00', interval 1 hour)) as time)
         cross join (select unnest(['winter', 'summer']) as season)
         """,
+    'places/season.sql': "select 'winter' as season, 11 as lon, 47.5 as lat",
     'scenarios/base.yaml': '',
     'scenarios/peak.yaml': 'levers: {demand: 1.4}',
 }  # fmt: skip
@@ -425,6 +426,68 @@ def test_a_weight_that_cannot_be_one_is_a_problem_and_no_wrong_number(seasons, t
         (project, runs), show='p', x='unit', mark='bar', at={'scenario': 'base'}, over={'season': 'sum', 'time': 'sum'}
     )
     assert message in found['problem']
+
+
+@pytest.mark.parametrize(
+    ('tile', 'rate'),
+    [
+        pytest.param({'show': 'p', 'color': 'unit', 'over': {'time': 'sum'}}, False, id='energy adds up'),
+        pytest.param({'show': 'store', 'over': {'time': 'mean'}}, False, id='what is stored in two seasons does too'),
+        pytest.param({'show': 'share', 'over': {'time': 'mean'}}, True, id='a share does not'),
+        pytest.param({'show': 'dual.balance', 'over': {'time': 'mean'}}, True, id='nor does a price'),
+        pytest.param({'show': 'days'}, True, id='nor what counts days'),
+    ],
+)  # fmt: skip
+def test_a_map_has_the_places_and_whether_a_size_says_something(seasons, tile: dict, rate: bool):
+    found = drawn(seasons, mark='map', x='season', at={'scenario': 'base'}, **tile)
+    assert found['places'] == {'winter': (11, 47.5)}, 'summer has none, which the page says'
+    assert {row['season'] for row in found['rows'].to_dicts()} == {'winter', 'summer'}, (
+        'and has its numbers all the same'
+    )
+    assert found['rate'] is rate
+
+
+@pytest.mark.parametrize(
+    'tile',
+    [
+        pytest.param({'show': 'share', 'color': 'time'}, id='shares'),
+        pytest.param({'show': 'p', 'color': 'time', 'every': {'time': 'day'}, 'over': {'unit': 'sum'}}, id='the means of days'),
+        pytest.param({'show': 'p', 'color': 'time.hour', 'over': {'unit': 'sum'}}, id='the means of an hour of all days'),
+        pytest.param({'show': 'p', 'color': 'unit', 'over': {'time': 'max'}}, id='peaks'),
+    ],
+)  # fmt: skip
+def test_a_pie_is_of_parts_that_add_up(seasons, tile: dict):
+    found = drawn(seasons, mark='map', x='season', at={'scenario': 'base'}, **tile)
+    assert f'do not add up over {tile["color"]}, so a pie of them is no whole.' in found['problem']
+
+
+@pytest.mark.parametrize('over', ['sum', 'mean'])
+def test_a_pie_of_technologies_adds_up(seasons, over: str):
+    assert 'rows' in drawn(
+        seasons, show='p', mark='map', x='season', color='unit', at={'scenario': 'base'}, over={'time': over}
+    )
+
+
+def test_a_pie_of_days_adds_up_once_each_is_a_sum(seasons):
+    tile = {'show': 'p', 'color': 'time', 'every': {'time': 'day'}, 'over': {'unit': 'sum', 'time': 'sum'}}
+    assert 'rows' in drawn(seasons, mark='map', x='season', at={'scenario': 'base'}, **tile)
+
+
+def test_a_map_without_its_places_is_a_problem_of_its_own(seasons):
+    tile = {
+        'show': 'p',
+        'mark': 'map',
+        'x': 'unit',
+        'over': {'time': 'sum', 'season': 'sum'},
+        'at': {'scenario': 'base'},
+    }
+    assert drawn(seasons, **tile)['problem'] == 'places/unit.sql does not exist, so nothing says where each unit is'
+
+
+def test_a_dimension_says_whether_it_has_places(seasons):
+    project, runs = seasons
+    placed = {one['name']: one['placed'] for one in entries.read(project, runs)['dimensions']}
+    assert placed == {'season': True, 'time': False, 'unit': False}
 
 
 def test_the_parts_of_a_time_come_in_the_order_of_the_calendar(seasons):

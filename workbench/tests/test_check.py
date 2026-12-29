@@ -1,7 +1,6 @@
 """Every mistake in a project folder is found before anything is solved, and named by its file."""
 
 import json
-import shutil
 from pathlib import Path
 
 import pytest
@@ -187,10 +186,8 @@ def test_a_dimension_called_duration_keeps_its_name_to_itself(dispatch, capsys):
         pytest.param('title: M\nfilters: {scenario: one, bus: one}\ntiles: [{title: T, show: load, mark: line, color: snapshot.month, duration: [snapshot]}]', "tiles.0: 'snapshot' is sorted along 'duration', so it is on no channel and not in 'over'", id='a part of what is sorted'),
     ],
 )  # fmt: skip
-def test_a_part_of_a_time_is_one_of_those_there_are(tmp_path, capsys, board: str, message: str):
-    shutil.copytree(PATHWAY.parent / 'regions', tmp_path / 'regions', ignore=shutil.ignore_patterns('runs'))
-    (tmp_path / 'regions/dashboards/mine.yaml').write_text(board)
-    problems = checked(Project(tmp_path / 'regions'), capsys)
+def test_a_part_of_a_time_is_one_of_those_there_are(regions, capsys, board: str, message: str):
+    problems = checked(regions({'dashboards/mine.yaml': board}), capsys)
     assert len(problems) == 1
     assert message in str(problems[0])
 
@@ -198,3 +195,49 @@ def test_a_part_of_a_time_is_one_of_those_there_are(tmp_path, capsys, board: str
 def test_a_view_can_have_a_column_with_a_dot():
     tile = Tile(title='T', view='v', mark='cells', x='low', y='low.voltage', color='value')
     assert tile.parts == {}, 'only an entry has times that have parts'
+
+
+PLACES = "select * from (values ('Alster', 10.0, 53.6), ('Bode', 11.4, 51.8)) as t(bus, lon, lat)"
+
+
+@pytest.mark.parametrize(
+    ('query', 'message'),
+    [
+        pytest.param('select bus, lon from raw.region', 'returns the columns bus, lon. It has to return bus, lon, lat', id='a column is missing'),
+        pytest.param('select bus, lon, lat from raw.regions', 'Catalog Error: Table with name regions does not exist!', id='no such table'),
+        pytest.param('delete from raw.region', 'Write one SELECT.', id='a statement that writes'),
+        pytest.param(PLACES.replace('10.0', "'10°'").replace('11.4', "'11°'"), "column 'lon' is String, and has to be a number", id='text for a number'),
+        pytest.param(PLACES.replace('Bode', 'Alster'), "'Alster' is in more than one place", id='two places'),
+        pytest.param(PLACES.replace('11.4', '4468000'), "'Bode' is at lon 4468000.0 and lat 51.8, which are no degrees", id='metres'),
+        pytest.param(PLACES.replace('51.8', '151.8'), "'Bode' is at lon 11.4 and lat 151.8, which are no degrees", id='over the pole'),
+        pytest.param(PLACES.replace('51.8', 'null'), "'Bode' is at lon 11.4 and lat None, which are no degrees", id='no number'),
+        pytest.param(PLACES.replace('51.8', "'nan'::double"), "'Bode' is at lon 11.4 and lat nan, which are no degrees", id='not a number'),
+    ],
+)  # fmt: skip
+def test_a_place_is_one_point_on_the_globe(regions, capsys, query: str, message: str):
+    problems = checked(regions({'places/bus.sql': query}), capsys)
+    assert len(problems) == 1, 'said once, and not by every scenario'
+    assert str(problems[0]['problem']).startswith(f'places/bus.sql: {message}')
+
+
+@pytest.mark.parametrize(
+    ('tile', 'message'),
+    [
+        pytest.param('mark: map, x: tech, over: {snapshot: sum, bus: sum}', 'x: places/tech.sql does not exist, so nothing says where each tech is', id='no places'),
+        pytest.param('mark: map, color: tech, over: {snapshot: sum, bus: sum}', "a tile with mark 'map' names a column as x", id='nothing to place'),
+        pytest.param('mark: map, x: bus, color: scenario, over: {snapshot: sum, tech: sum}', 'a pie has the parts of a whole, and scenarios are alternatives', id='a pie of scenarios'),
+        pytest.param('mark: map, x: bus, axis: [0, 5], over: {snapshot: sum, tech: sum}', "a map has no 'axis'", id='an axis'),
+        pytest.param('mark: map, x: bus, order: size, over: {snapshot: sum, tech: sum}', "a map has no 'order'", id='an order'),
+    ],
+)  # fmt: skip
+def test_what_a_map_cannot_draw(regions, capsys, tile: str, message: str):
+    board = f'title: M\nfilters: {{scenario: one}}\ntiles: [{{title: T, show: p, {tile}}}]'
+    problems = checked(regions({'dashboards/mine.yaml': board}), capsys)
+    assert len(problems) == 1
+    assert message in str(problems[0])
+
+
+def test_a_map_of_a_view_goes_by_its_column(regions, capsys):
+    view = 'select scenario, bus, sum(value) as mw from scenarios join p using (run) group by all'
+    board = 'title: M\ntiles: [{title: T, view: mine, mark: map, x: bus, y: mw, facet: scenario}]'
+    assert checked(regions({'views/mine.sql': view, 'dashboards/mine.yaml': board}), capsys) == []

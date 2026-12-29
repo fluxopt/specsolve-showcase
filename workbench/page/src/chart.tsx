@@ -1,4 +1,4 @@
-/** A tile drawn: the one place that decides what a bar, a line, an area or a cell looks like. */
+/** A tile drawn: the one place that decides what a bar, a line, an area or a cell looks like. `map.tsx` has the circles of a map. */
 import {
   areaY,
   barX,
@@ -26,12 +26,14 @@ import { scaleOrdinal } from '@tanstack/charts/scales/ordinal'
 import { scalePoint } from '@tanstack/charts/scales/point'
 import { scaleUtc } from '@tanstack/charts/scales/time'
 import { tooltip } from '@tanstack/charts/tooltip'
-import { createContext, use, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { createContext, lazy, Suspense, use, useMemo, useRef, useState, type PointerEvent } from 'react'
 
-import type { Cell, Labels, Row, Table, Tile } from './api'
+import type { Cell, Drawing, Labels, Row, Table, Tile } from './api'
 import { label, quantity, tick } from './format'
 import { useSize } from './parts'
 import { moment, stepOf } from './steps'
+
+const Places = lazy(() => import('./map'))
 
 const HUES = ['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red']
 const paint = (hue: string | undefined) => (hue ? `var(--${hue})` : 'var(--dim)')
@@ -50,7 +52,7 @@ export function painted(every: string[], named: Record<string, string> = {}): (l
 }
 
 /** A colour of the one-hue ramp, *t* from 0 to 1. The stylesheet picks its ends for light and dark. */
-const ramp = (t: number) =>
+export const ramp = (t: number) =>
   t < 0.5
     ? `color-mix(in oklab, var(--ramp-high) ${t * 200}%, var(--ramp-low))`
     : `color-mix(in oklab, var(--ramp-top) ${t * 200 - 100}%, var(--ramp-high))`
@@ -79,7 +81,7 @@ const NOISE = 1e-6
 const NAMES = 40
 
 /** What every panel of one tile shares, so that a height or a shade means the same in each. */
-interface Frame {
+export interface Frame {
   tile: Tile
   columns: Table['columns']
   /** The column drawn as length, height or colour. */
@@ -103,6 +105,10 @@ interface Frame {
   colour: (kind: string) => string
   /** What the length of a duration curve is in, or the dimensions whose labels it counts. */
   lasting: string
+  /** Whether the numbers of a map are prices or shares, which have a shade and no size. */
+  rate: boolean
+  /** The radius of the largest circle on a map, in pixels, which leaves the others some room, whichever of them a filter keeps. */
+  widest: number
 }
 
 /** *tile* with every channel named: the value of an entry is the height of its chart, or the colour of its cells. */
@@ -151,7 +157,7 @@ function ends({ axis }: Tile, low: number, high: number): [number, number] {
   return [from ?? (to === null || low < to ? low : to - Math.abs(to || 1)), to ?? (from === null || high > from ? high : from + Math.abs(from || 1))]
 }
 
-function framed(tile: Tile, { columns, lasting }: Dated, every: Row[], labels: Labels, named: Record<string, string> | undefined): { frame: Frame; rows: Row[] } {
+function framed(tile: Tile, { columns, lasting, rate = false }: Charted['table'], every: Row[], labels: Labels, named: Record<string, string> | undefined): { frame: Frame; rows: Row[] } {
   const sideways = isBar(tile) && columns[tile.y!] !== 'number'
   const value = measure(tile, columns)
   const along = sideways ? tile.y! : tile.x!
@@ -163,13 +169,14 @@ function framed(tile: Tile, { columns, lasting }: Dated, every: Row[], labels: L
   const totals = new Map<string, number>()
   for (const row of rows) {
     const amount = row[value] as number
-    const stacked = tile.mark === 'bar' || tile.mark === 'area'
+    const stacked = tile.mark === 'bar' || tile.mark === 'area' || (tile.mark === 'map' && !rate)
     const bar = stacked ? `${row[along]}|${tile.facet && row[tile.facet]}|${amount < 0}` : String(totals.size)
     totals.set(bar, (totals.get(bar) ?? 0) + amount)
   }
-  const [least, most] = [Math.min(0, ...totals.values()), Math.max(0, ...totals.values())]
+  const zero = rate ? [] : [0]
+  const [least, most] = [Math.min(...zero, ...totals.values()), Math.max(...zero, ...totals.values())]
   const noise = Math.max(most, -least) * NOISE
-  const [low, high] = ends(tile, -least < noise ? 0 : least, most < noise ? 0 : most)
+  const [low, high] = ends(tile, Math.abs(least) < noise ? 0 : least, Math.abs(most) < noise ? 0 : most)
   const coloured = tile.color !== null && tile.mark !== 'cells'
   const kinds = coloured ? (labels[tile.color!] ?? distinct(every, tile.color)).map(String) : []
   const frame = {
@@ -187,6 +194,8 @@ function framed(tile: Tile, { columns, lasting }: Dated, every: Row[], labels: L
     kinds: coloured ? ordered(rows, tile.color!, labels) : [],
     colour: coloured ? painted(kinds, named) : () => paint('blue'),
     lasting: lasting || (tile.duration ?? []).join(' × '),
+    rate,
+    widest: Math.min(26, Math.max(8, 78 / Math.sqrt((labels[along] ?? distinct(rows, along)).length))),
   }
   return { frame, rows }
 }
@@ -320,7 +329,11 @@ function define(frame: Frame, rows: Row[], plot: Plot) {
 }
 
 /** Where *amount* stands between the lowest and the highest of its tile, from 0 to 1. */
-const share = ({ low, high }: Frame, amount: number) => (high === low ? 0 : Math.min(Math.max((amount - low) / (high - low), 0), 1))
+export const share = ({ low, high }: Pick<Frame, 'low' | 'high'>, amount: number) => (high === low ? 0 : Math.min(Math.max((amount - low) / (high - low), 0), 1))
+
+/** How large *amount* is beside the largest of its tile, from 0 to 1: the area of its circle on a map. */
+const sizeOf = ({ low, high }: Pick<Frame, 'low' | 'high'>) => Math.max(high, -low)
+export const shareOf = (frame: Pick<Frame, 'low' | 'high'>, amount: number) => Math.abs(amount) / (sizeOf(frame) || 1)
 
 /** The ramp as a colour scale, which the library takes as one because it can be copied. */
 const shades = (frame: Frame): ConfiguredColorScaleLike<number, string> =>
@@ -345,12 +358,9 @@ interface Plot {
   width: number
 }
 
-/** Rows, and what the length of a duration curve is in. */
-type Dated = Table & { lasting?: string }
-
 interface Charted {
   tile: Tile
-  table: Dated
+  table: Table & Pick<Drawing, 'lasting' | 'rate' | 'places'>
   labels: Labels
   height?: number
   /** Whether it takes the height that its box has, and how low the box may be: as it *wants* to be, or the *least* that can be read. */
@@ -373,27 +383,38 @@ export function TileChart({ tile: given, table, labels, height: tall, fills, pic
     return {
       frame,
       left: table.rows.length - finite.length,
+      map: tile.mark === 'map' ? placed(frame, rows, table.places ?? {}, labels) : null,
       panels: panels.map((panel) => {
         const plot: Plot = { x: 0, width: 0 }
-        return { panel, plot, definition: define(frame, tile.facet === null ? sorted : sorted.filter((row) => row[tile.facet!] === panel), plot) }
+        const some = tile.facet === null ? sorted : sorted.filter((row) => row[tile.facet!] === panel)
+        return { panel, plot, some, definition: tile.mark === 'map' ? null : define(frame, some, plot) }
       }),
     }
   }, [given, table, labels, named])
-  const { frame, panels, left } = drawing
+  const { frame, map, panels, left } = drawing
   const { tile } = frame
   if (table.rows.length === 0) return <p className="note">There is no row for this selection.</p>
   if (left === table.rows.length) return <p className="note">None of the {left} rows has a finite number to draw. The table has them.</p>
+  if (map?.nowhere.length === frame.steps.length) return <p className="note">No {tile.x} of this selection has a place in places/{tile.x}.sql. The table has the numbers.</p>
+  const titled = (panel: Cell) => (panel === null ? tile.title : `${tile.title}, ${label(panel, stepOf(tile, tile.facet!))}`)
   return (
     <>
-      {tile.mark === 'cells' ? <Ramp frame={frame} /> : tile.color !== null ? <Legend frame={frame} pick={pick} /> : null}
+      {tile.mark === 'cells' || frame.rate ? <Ramp frame={frame} /> : tile.color !== null ? <Legend frame={frame} pick={pick} /> : null}
+      {map && !frame.rate && <Sizes frame={frame} />}
       <Panels frame={frame} count={panels.length} tall={tall} fills={fills}>
         {(height) =>
-          panels.map(({ panel, plot, definition }) => (
-            <figure key={String(panel)} className={tile.mark === 'cells' ? 'cells' : undefined}>
+          panels.map(({ panel, plot, some, definition }) => (
+            <figure key={String(panel)} className={tile.mark === 'cells' || tile.mark === 'map' ? tile.mark : undefined}>
               {panel !== null && <figcaption>{heading(tile.facet!, { [tile.facet!]: panel }, tile)}</figcaption>}
-              <Zoom frame={frame} plot={plot} zoom={zoom}>
-                <Chart definition={definition} height={height} ariaLabel={panel === null ? tile.title : `${tile.title}, ${label(panel, stepOf(tile, tile.facet!))}`} />
-              </Zoom>
+              {definition ? (
+                <Zoom frame={frame} plot={plot} zoom={zoom}>
+                  <Chart definition={definition} height={height} ariaLabel={titled(panel)} />
+                </Zoom>
+              ) : (
+                <Suspense fallback={<div style={{ height }} />}>
+                  <Places frame={frame} rows={some} places={table.places!} around={map!.around} height={height} title={titled(panel)} />
+                </Suspense>
+              )}
             </figure>
           ))
         }
@@ -404,10 +425,32 @@ export function TileChart({ tile: given, table, labels, height: tall, fills, pic
           {frame.beyond} {frame.beyond === 1 ? 'number is' : 'numbers are'} beyond the {tile.mark === 'cells' ? 'colours' : 'axis'}. The table has all of them.
         </p>
       )}
+      {map && map.nowhere.length > 0 && (
+        <p className="note mind">
+          {listing(map.nowhere)} {map.nowhere.length === 1 ? 'has' : 'have'} no place in places/{tile.x}.sql, and {map.nowhere.length === 1 ? 'is' : 'are'} in the table alone.
+        </p>
+      )}
+      {map && map.below > 0 && (
+        <p className="note mind">
+          {map.below} {map.below === 1 ? 'number is' : 'numbers are'} below zero, which no part of a pie can be. The table has {map.below === 1 ? 'it' : 'them'}.
+        </p>
+      )}
       {left > 0 && <p className="note">{left} rows have no finite number, and are in the table alone.</p>}
     </>
   )
 }
+
+/** Where a map looks, and what of *rows* it cannot draw: labels without a place, and in a pie a number below zero. */
+function placed({ tile, value, along, steps }: Frame, rows: Row[], places: Record<string, [number, number]>, labels: Labels) {
+  return {
+    around: (labels[along] ?? steps).flatMap((one) => (places[String(one)] ? [places[String(one)]!] : [])),
+    nowhere: steps.filter((one) => !(String(one) in places)).map((one) => label(one)),
+    below: tile.color === null ? 0 : rows.filter((row) => (row[value] as number) < 0).length,
+  }
+}
+
+/** *names* in a sentence, the first few by name. */
+const listing = (names: string[]) => (names.length > 5 ? `${names.slice(0, 4).join(', ')} and ${names.length - 4} others` : names.join(', ').replace(/, ([^,]*)$/, ' and $1'))
 
 /** The least width of a panel, the height of its name and the gap under it, in pixels. The stylesheet has the last two too. */
 const [SLIM, NAME, BELOW] = [190, 22, 10]
@@ -479,13 +522,14 @@ function heightOf({ tile, sideways, steps, down, kinds }: Frame, panels: number,
     return 48 + steps.length * Math.max(least, Math.min(60, (tall - 48) / steps.length))
   }
   if (tile.mark === 'cells') return 48 + down.length * rowOf(tile)[0]
+  if (tile.mark === 'map') return Math.max(tall, panels > 1 ? 320 : 400)
   return panels > 1 ? Math.min(tall, panels > 3 ? 190 : 240) : tall
 }
 
 /** The lowest that a chart can still be read at. */
 function leastOf({ tile, sideways, steps, down, kinds }: Frame): number {
   if (sideways) return 48 + steps.length * (tile.mark === 'grouped' ? Math.max(20, kinds.length * 10) : 20)
-  return tile.mark === 'cells' ? 48 + down.length * rowOf(tile)[1] : 110
+  return tile.mark === 'cells' ? 48 + down.length * rowOf(tile)[1] : tile.mark === 'map' ? 180 : 110
 }
 
 /** Which colour is which. The labels that no colour is left for come last, after one grey mark for them all. */
@@ -515,6 +559,33 @@ function Legend({ frame: { tile, kinds, colour }, pick }: { frame: Frame; pick?:
         )
       })}
     </ul>
+  )
+}
+
+/** The largest round number there is a circle for, and a tenth of it, as large as they are on the map. */
+function Sizes({ frame }: { frame: Frame }) {
+  const most = sizeOf(frame)
+  if (most === 0) return null
+  const ten = 10 ** Math.floor(Math.log10(most))
+  const round = [5, 2, 1].find((one) => one * ten <= most)! * ten
+  const across = (amount: number) => 2 * frame.widest * Math.sqrt(shareOf(frame, amount))
+  const signed = frame.tile.color === null && frame.low < 0
+  return (
+    <div className="scale sizes">
+      {[round / 10, round].map((one) => (
+        <span key={one}>
+          <b style={{ width: across(one), height: across(one) }} />
+          {tick(one)} {frame.tile.unit}
+        </span>
+      ))}
+      {signed &&
+        ['blue', 'orange'].map((hue) => (
+          <span key={hue}>
+            <span className="dot" style={{ background: paint(hue) }} />
+            {hue === 'blue' ? 'above' : 'below'} zero
+          </span>
+        ))}
+    </div>
   )
 }
 

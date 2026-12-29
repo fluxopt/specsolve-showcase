@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext } from '@playwright/test'
 
 import type { Dimension, Entry, How } from '../src/api'
 import { moment, stepOf } from '../src/steps'
-import { arranged, asked, CHANNELS, choices, closer, drawnAs, labels, lasting, marks, moved, onBoard, ranged, settled, stepping, tileOf, viewIn, viewOf, type Scope, type View } from '../src/view'
+import { arranged, asked, CHANNELS, choices, closer, drawnAs, labels, lasting, marks, moved, onBoard, ranged, settled, stacks, stepping, tileOf, viewIn, viewOf, type Scope, type View } from '../src/view'
 import { params } from '../src/place'
 
 /** The same numbers on every run, so that a failure can be repeated. */
@@ -95,11 +95,11 @@ for (const part of [0, 1, 2])
   })
 
 const DIMS: Record<string, Dimension> = {
-  year: { name: 'year', kind: 'number', swept: true, description: '', labels: [2030, 2045], stands: null },
-  generator: { name: 'generator', kind: 'text', swept: false, description: '', labels: ['solar', 'wind', 'gas'], stands: null },
-  hour: { name: 'hour', kind: 'number', swept: false, description: '', labels: Array.from({ length: 24 }, (_, at) => at), stands: null },
-  snapshot: { name: 'snapshot', kind: 'time', swept: false, description: '', labels: Array.from({ length: 8760 }, (_, at) => new Date(Date.UTC(2030, 0, 1, at)).toISOString().slice(0, 19)), stands: 'hours' },
-  bus: { name: 'bus', kind: 'text', swept: false, description: '', labels: Array.from({ length: 30 }, (_, at) => `region ${at}`), stands: null },
+  year: { name: 'year', kind: 'number', swept: true, description: '', labels: [2030, 2045], stands: null, placed: false },
+  generator: { name: 'generator', kind: 'text', swept: false, description: '', labels: ['solar', 'wind', 'gas'], stands: null, placed: false },
+  hour: { name: 'hour', kind: 'number', swept: false, description: '', labels: Array.from({ length: 24 }, (_, at) => at), stands: null, placed: false },
+  snapshot: { name: 'snapshot', kind: 'time', swept: false, description: '', labels: Array.from({ length: 8760 }, (_, at) => new Date(Date.UTC(2030, 0, 1, at)).toISOString().slice(0, 19)), stands: 'hours', placed: false },
+  bus: { name: 'bus', kind: 'text', swept: false, description: '', labels: Array.from({ length: 30 }, (_, at) => `region ${at}`), stands: null, placed: false },
 }
 const entryOf = (table: string, dims: string[], how: How | null = 'sum') =>
   ({ table, dims, description: '', tex: null, uses: [], file: null, text: null, scenarios: [], unit: null, usual: how ? Object.fromEntries(dims.map((dim) => [dim, { how, why: '' }])) : {} }) as Entry
@@ -190,8 +190,60 @@ for (const [step, first, last, from, to] of [
 const DAYS: Scope = {
   ...P,
   entry: entryOf('dual.balance', ['year', 'day', 'hour'], 'mean'),
-  dims: { ...DIMS, day: { name: 'day', kind: 'text', swept: false, description: '', labels: ['winter', 'spring', 'summer'], stands: 'weight' } },
+  dims: { ...DIMS, day: { name: 'day', kind: 'text', swept: false, description: '', labels: ['winter', 'spring', 'summer'], stands: 'weight', placed: false } },
 }
+const PLACED: Scope = {
+  ...P,
+  entry: entryOf('primal.p', ['snapshot', 'bus', 'generator']),
+  dims: { ...DIMS, bus: { ...DIMS.bus!, placed: true } },
+}
+const PRICED: Scope = { ...PLACED, entry: { ...entryOf('dual.balance', ['snapshot', 'bus']), usual: { snapshot: { how: 'mean', why: 'a price' }, bus: { how: 'mean', why: 'a price' } } } }
+const PLACE = { show: 'primal.p', mark: 'line', x: 'snapshot', color: null, facet: null, sorted: [], at: {}, over: {}, every: {} } as View
+for (const [name, before, scope, after] of [
+  ['a year of output becomes a pie a region', arranged(PLACED), PLACED, { x: 'bus', color: 'generator', facet: 'scenario', over: { snapshot: 'sum' }, at: {} }],
+  ['prices get a panel a case, because they are no parts', arranged(PRICED), PRICED, { x: 'bus', color: null, facet: 'scenario', over: { snapshot: 'mean' }, at: {} }],
+  ['what was a line each is what the map is of', { ...PLACE, color: 'bus', at: { generator: 'wind' } }, PLACED, { x: 'bus', color: null, facet: 'scenario', over: { snapshot: 'sum' }, at: { generator: 'wind' } }],
+  ['and what was added up is taken apart', { ...PLACE, color: 'generator', facet: 'scenario', over: { bus: 'sum' } }, PLACED, { x: 'bus', color: 'generator', facet: 'scenario', over: { snapshot: 'sum' }, at: {} }],
+  ['what colour told apart and is no part gets the panels', { ...PLACE, show: 'dual.balance', x: 'bus', color: 'snapshot', at: { scenario: 'base' }, every: { snapshot: 'quarter' } }, PRICED, { x: 'bus', color: null, facet: 'snapshot', over: {}, at: { scenario: 'base' } }],
+  ['and is put together where there is a panel each already', { ...PLACE, show: 'dual.balance', x: 'bus', color: 'snapshot', facet: 'scenario', every: { snapshot: 'quarter' } }, PRICED, { x: 'bus', color: null, facet: 'scenario', over: { snapshot: 'mean' }, at: {} }],
+  ['the slices are of what adds up, if that had the panels', { ...PLACE, color: 'scenario', facet: 'generator' }, PLACED, { x: 'bus', color: 'generator', facet: 'scenario', over: { snapshot: 'sum' }, at: {} }],
+  ['the slices stay the slices, if the panels add up too', { ...PLACE, color: 'generator', facet: 'year', at: { scenario: 'base' } }, { ...PLACED, entry: entryOf('primal.p', ['snapshot', 'bus', 'generator', 'year']) }, { x: 'bus', color: 'generator', facet: 'year', over: { snapshot: 'sum' }, at: { scenario: 'base' } }],
+  ['the place leaves its panels to another', { ...PLACE, x: 'generator', mark: 'cells', color: 'snapshot', facet: 'bus', at: { scenario: 'base' }, every: { snapshot: 'quarter' } }, PLACED, { x: 'bus', color: null, facet: 'snapshot', over: { generator: 'sum' }, at: { scenario: 'base' } }],
+  ['the panels stay where nothing had a colour', { ...PLACE, facet: 'generator', at: { scenario: 'base' } }, PLACED, { x: 'bus', color: null, facet: 'generator', over: { snapshot: 'sum' }, at: { scenario: 'base' } }],
+  ['the cases have the panels, whatever had them', { ...PLACE, show: 'dual.balance', x: 'bus', color: 'scenario', facet: 'snapshot', every: { snapshot: 'quarter' } }, PRICED, { x: 'bus', color: null, facet: 'scenario', over: { snapshot: 'mean' }, at: {} }],
+  ['all that a duration curve sorted is put together', { ...PLACE, mark: 'duration', x: 'hour', sorted: ['snapshot'], color: 'bus', at: { scenario: 'base' } }, { ...PLACED, entry: entryOf('primal.p', ['snapshot', 'hour', 'bus']) }, { x: 'bus', color: null, facet: null, over: { snapshot: 'sum', hour: 'sum' }, at: { scenario: 'base' } }],
+  ['a panel keeps the mean that a reader chose', { ...PLACE, x: 'bus', color: 'snapshot', over: { snapshot: 'mean' }, at: { scenario: 'base', generator: 'wind' }, every: { snapshot: 'quarter' } }, PLACED, { x: 'bus', color: null, facet: 'snapshot', over: { snapshot: 'mean' }, at: { scenario: 'base', generator: 'wind' } }],
+  ['what no maths says how to put together is held', { ...PLACE, x: 'hour', color: 'bus' }, { ...PLACED, entry: entryOf('source.load', ['hour', 'bus'], null) }, { x: 'bus', color: null, facet: 'scenario', over: {}, at: { hour: '0' } }],
+  ['of two dimensions with places, the one across stays there', { ...PLACE, x: 'generator', mark: 'bar', facet: 'scenario', over: { snapshot: 'sum', bus: 'sum' } }, { ...PLACED, dims: { ...PLACED.dims, generator: { ...DIMS.generator!, placed: true } } }, { x: 'generator', color: null, facet: 'scenario', over: { snapshot: 'sum', bus: 'sum' }, at: {} }],
+] as [string, View, Scope, Partial<View>][])
+  test(`on a map, ${name}`, () => {
+    expect(choices(before, scope), 'it is offered').toContain('map')
+    const view = drawnAs(before, 'map', scope)
+    expect(view).toEqual({ ...before, every: expect.anything(), mark: 'map', sorted: [], ...after })
+    const tile = tileOf(view, scope)
+    expect(tile).toMatchObject({ mark: 'map', x: after.x, y: null, color: after.color, facet: after.facet })
+    const opened = viewOf(tile, [])
+    const of = { ...scope, cases: opened.cases }
+    expect(tileOf(settled({ ...opened.view, show: view.show }, of), of), 'and a tile of a board is opened as it was').toEqual(tile)
+  })
+
+test('no map without places, nor of parts that do not add up', () => {
+  expect(choices(arranged(P), P)).not.toContain('map')
+  const pies = drawnAs(arranged(PLACED), 'map', PLACED)
+  expect(marks(pies, PLACED)).toContain('map')
+  expect(moved(pies, 'scenario', 'color', PLACED).mark, 'two cases are no whole').toBe('bar')
+  const peaks = { ...pies, over: { snapshot: 'max' as const } }
+  expect(marks(peaks, PLACED), 'nor are two peaks').not.toContain('map')
+  expect(marks({ ...peaks, color: null }, PLACED), 'but one each has a size').toContain('map')
+})
+
+test('the means of months are no parts of a year, and their sums are', () => {
+  const months = { ...arranged(PLACED), x: 'bus', color: 'snapshot', at: { generator: 'wind' }, every: { snapshot: 'quarter' } }
+  expect(stacks(months, PLACED)).toBe(false)
+  expect(stacks({ ...months, over: { snapshot: 'sum' } }, PLACED)).toBe(true)
+  expect(tileOf(settled({ ...months, mark: 'bar' }, PLACED), PLACED).mark, 'so bars of them stand beside each other').toBe('grouped')
+})
+
 test('a duration curve is of all the time there is, and of one solve', () => {
   const view = settled(lasting(arranged(DAYS), DAYS), DAYS)
   expect([view.x, view.sorted, view.at], 'the days were held, and are sorted with their hours').toEqual(['hour', ['day'], { year: '2045' }])

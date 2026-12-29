@@ -17,7 +17,7 @@ from mathspec import program
 from mathspec.errors import MathSpecError
 from mathspec.spec import Spec
 
-from workbench import bindings, nature, sql
+from workbench import bindings, nature, places, sql
 from workbench.dashboards import labelled
 from workbench.project import PARSING, Project, ProjectError
 from workbench.warehouse import Warehouse
@@ -68,8 +68,8 @@ def read(project: Project, runs: Path) -> dict[str, Any]:
     Returns:
         ``entries``, those of the first scenario first, and ``dimensions``,
         each with the ``kind`` of its labels, whether the sweep ``swept`` it,
-        the parameter that says how many each label ``stands`` for and, once
-        something has run, its ``labels`` in order.
+        the parameter that says how many each label ``stands`` for, whether a
+        map knows where they are, as ``placed``, and, once something has run, its ``labels`` in order.
 
     Raises:
         ProjectError: No scenario whose spec loads.
@@ -109,8 +109,10 @@ def read(project: Project, runs: Path) -> dict[str, Any]:
         *([_dimension(warehouse, sliced, 'number', 'what the sweep solves one after the other', swept=True)] if sliced else []),
         *(_dimension(warehouse, name, KINDS.get(one.dtype, 'text'), one.description or '') for name, one in declared.items()),
     ]  # fmt: skip
+    placed = places.files(project)
     for one in dimensions:
         one['stands'] = project.settings.weights.get(one['name'])
+        one['placed'] = one['name'] in placed
     return {'entries': list(found.values()), 'dimensions': dimensions}
 
 

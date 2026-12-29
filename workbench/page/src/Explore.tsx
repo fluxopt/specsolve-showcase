@@ -14,7 +14,7 @@ import { figuresIn, useWorkspace } from './workspace'
 /** KaTeX loads with the first maths that is shown. Where it does not load, the maths is there as it is written. */
 const Tex = lazy(() => import('./Math').then(({ Tex }) => ({ default: Tex }), () => ({ default: ({ source }: { source: string }) => <pre>{source}</pre> })))
 
-const MARKS: Record<Drawn, string> = { area: 'Area', line: 'Line', duration: 'Duration curve', bar: 'Bars', cells: 'Heat map', days: 'Hour by day', table: 'Table' }
+const MARKS: Record<Drawn, string> = { area: 'Area', line: 'Line', duration: 'Duration curve', bar: 'Bars', cells: 'Heat map', days: 'Hour by day', map: 'Map', table: 'Table' }
 const WELLS: Record<Channel, string> = { x: 'Across', color: 'Colour', facet: 'Panels' }
 const HOWS: (readonly [How, string])[] = [['sum', 'Added up'], ['mean', 'Average'], ['max', 'Highest'], ['min', 'Lowest']]
 type Place = Channel | 'at' | How
@@ -135,7 +135,8 @@ function Wells({ scope, view }: { scope: Scope; view: View }) {
   const usual = (dim: string) => scope.entry.usual[dim]?.how ?? 'mean'
   const put = (dim: string, to: Place) => setView(moved(view, dim, to, scope))
   const together = scope.entry.dims.filter((dim) => dim in view.over && !CHANNELS.some((one) => view[one] === dim))
-  const titled = (channel: Channel) => (channel === 'color' && (view.mark === 'cells' || view.mark === 'days') ? 'Down' : channel === 'x' && view.mark === 'duration' ? 'Sorted over' : WELLS[channel])
+  const others: Partial<Record<Drawn, Partial<Record<Channel, string>>>> = { cells: { color: 'Down' }, days: { color: 'Down' }, duration: { x: 'Sorted over' }, map: { x: 'Places', color: 'Slices' } }
+  const titled = (channel: Channel) => others[view.mark!]?.[channel] ?? WELLS[channel]
   const chip = (dim: string, text = dim) => <Chip key={dim} dim={dim} text={text} scope={scope} view={view} put={(to) => put(dim, to)} />
   return (
     <div className="wells">
@@ -219,7 +220,8 @@ function Chip({ dim, text, scope, view, put }: { dim: string; text: string; scop
   const usual = scope.entry.usual[dim]
   const down = view.mark === 'cells' || view.mark === 'days'
   const now = CHANNELS.find((one) => view[one] === dim || (one === 'x' && across(view).includes(dim))) ?? view.over[dim] ?? 'at'
-  const apart: [Place, string][] = [['x', view.mark === 'duration' ? 'Sorted' : 'Across the chart'], ['color', down ? 'Down the side' : 'In colours'], ['facet', 'A panel each']]
+  const runs = view.mark === 'duration' ? 'Sorted' : view.mark === 'map' ? 'At its place' : 'Across the chart'
+  const apart: [Place, string][] = [['x', runs], ['color', down ? 'Down the side' : view.mark === 'map' ? 'In slices' : 'In colours'], ['facet', 'A panel each']]
   const item = ([to, words]: readonly [string, string, ...unknown[]], close: () => void) => (
     <button key={to} aria-current={to === now || undefined} onClick={() => (close(), put(to as Place))}>
       {words}

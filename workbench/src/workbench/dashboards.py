@@ -14,7 +14,7 @@ from typing import Any
 
 import polars as pl
 
-from workbench import aggregate, sql
+from workbench import aggregate, places, sql
 from workbench.project import Dashboard, Project, ProjectError, Tile
 from workbench.warehouse import SEARCHED, SECONDS, Warehouse
 
@@ -33,7 +33,7 @@ def check(project: Project, views: Mapping[str, pl.Schema], tables: Mapping[str,
             another view is left alone, because the view is reported already.
         tables: The columns of each entry of the spec, by its table, as ``primal.p``.
     """
-    problems = []
+    problems, placed = [], places.files(project)
     for name, dashboard in project.dashboards.items():
         where, used = f'dashboards/{name}.yaml', []
         for at, tile in enumerate(dashboard.tiles):
@@ -47,6 +47,8 @@ def check(project: Project, views: Mapping[str, pl.Schema], tables: Mapping[str,
                     tile.drawn, _made(tile, schema)
                 ):
                     problems.append(f'{where}: tiles.{at}: {wrong}')
+                elif tile.mark == 'map' and tile.x not in placed:
+                    problems.append(f'{where}: tiles.{at}: x: {places.NOWHERE.format(tile.x)}')
             elif tile.view not in project.views:
                 problems.append(f'{where}: tiles.{at}: views/{tile.view}.sql does not exist')
         for column in dashboard.filters:
@@ -326,6 +328,8 @@ class _Page:
                 drawn = aggregate.draw(self.warehouse, tile, kept, ROWS + 1)
                 rows, said = drawn.rows, {'said': drawn.said, 'mind': drawn.mind, 'measured': drawn.unit}
                 said |= {'lasting': drawn.lasting} if tile.duration else {}
+                said |= {'rate': drawn.rate} if tile.mark == 'map' else {}
+            said |= {'places': places.read(self.warehouse.project, tile.x)} if tile.mark == 'map' else {}
         except ProjectError as error:
             return {'problem': str(error)}
         found = problem(tile.drawn, rows)

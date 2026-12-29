@@ -25,6 +25,8 @@
   --ramp-low: light-dark(#cce3fd, #10294a);
   --ramp-high: light-dark(#338ced, #257de0);
   --ramp-top: light-dark(#0e3d7e, #cce3fd);
+  --land: light-dark(#f1f1ee, #1e1e1e);
+  --shore: light-dark(#cbcbc6, #3d3d3c);
   --mathspec-ink: var(--ink);
   --mathspec-page: var(--bg);
   --mathspec-surface: var(--side);
@@ -194,6 +196,9 @@ button.item:hover, a.item:hover { background: color-mix(in srgb, var(--ink) 6%, 
 .legend button:hover { background: var(--side); }
 .scale { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 13px; margin: 0 0 6px; }
 .scale i { width: 120px; height: 10px; border-radius: 3px; background: linear-gradient(90deg in oklab, var(--ramp-low), var(--ramp-high), var(--ramp-top)); }
+.sizes { gap: 14px; }
+.sizes > span { display: flex; align-items: center; gap: 6px; }
+.sizes b { border: 1.5px solid var(--field); border-radius: 50%; box-sizing: border-box; }
 .panels { display: grid; gap: 10px 18px; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
 figure { margin: 0; }
 figcaption { font-size: 13.5px; line-height: 20px; height: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -363,3 +368,4 @@ dialog h2 { font-size: 18px; overflow-wrap: anywhere; }
   .tile { break-inside: avoid; }
 }
 .cells rect { shape-rendering: crispEdges; }
+.map text { paint-order: stroke; stroke: var(--land); stroke-width: 3px; stroke-linejoin: round; }
