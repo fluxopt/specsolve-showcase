@@ -122,6 +122,16 @@ def test_a_new_board_is_a_new_file(mine):
     assert (found.title, found.filters, found.tiles) == ('Winter', {'scenario': 'many'}, [NEW])
 
 
+def test_the_overview_of_a_project_without_one_becomes_a_file_once_it_is_changed(dispatch):
+    root = dispatch({}).root
+    given = Project(root).dashboards['overview']
+    assert saving.digest(Project(root), 'overview') is None, 'there is no file yet'
+    tiles = [saving.Placed(was=at, tile=tile) for at, tile in enumerate(given.tiles)]
+    save(root, tiles[::-1], name='overview', title='Ours', digest=None, filters=given.filters)
+    assert (root / 'dashboards' / 'overview.yaml').read_text().startswith('title: Ours\nfilters: {scenario: many}\n')
+    assert Project(root).dashboards['overview'].tiles == given.tiles[::-1]
+
+
 @pytest.mark.parametrize(
     ('asked', 'message'),
     [

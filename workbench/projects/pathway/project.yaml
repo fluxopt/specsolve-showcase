@@ -26,4 +26,6 @@ units:
 
 # The view the page puts beside each scenario: a row per scenario, the first number shown first.
 figures: headline
-colors: {generator: {solar: yellow, wind: blue, gas: teal}}
+colors:
+  generator: {solar: yellow, wind: blue, gas: teal}
+  part: {solar built: yellow, wind built: blue, gas built: teal, gas run: orange}

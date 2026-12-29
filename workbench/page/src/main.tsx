@@ -10,7 +10,7 @@ import { Named } from './chart'
 import { Details, Explore } from './Explore'
 import { took } from './format'
 import { Model } from './Model'
-import { Problems, Whole } from './parts'
+import { Menu, Problems, Whole } from './parts'
 import { back, go, link, TABS, type Tab } from './place'
 import { Review } from './Review'
 import { Sql } from './Sql'
@@ -107,15 +107,23 @@ function Top({ find, setFind, toggle, open, done }: TopProps) {
   )
 }
 
+/** The pages that few readers need, behind a menu. */
+const REST: Tab[] = ['model', 'sql']
+
 function Tabs() {
-  const { place, cases } = useWorkspace()
+  const { place, chosen } = useWorkspace()
+  const rest = REST.includes(place.tab)
+  const to = (tab: Tab, more: object = {}) => (
+    <a key={tab} href={back(tab, chosen)} aria-current={place.tab === tab ? 'page' : undefined} {...more}>
+      {TABS[tab]}
+    </a>
+  )
   return (
     <nav className="tabs" aria-label="Pages">
-      {Object.entries(TABS).map(([tab, title]) => (
-        <a key={tab} href={back(tab as Tab, cases)} aria-current={place.tab === tab ? 'page' : undefined}>
-          {title}
-        </a>
-      ))}
+      {(Object.keys(TABS) as Tab[]).filter((tab) => !REST.includes(tab)).map((tab) => to(tab))}
+      <Menu className={rest ? 'on' : undefined} button={`${rest ? TABS[place.tab] : 'More'} ▾`} name="More pages">
+        {(close) => REST.map((tab) => to(tab, { onClick: close }))}
+      </Menu>
     </nav>
   )
 }
@@ -153,7 +161,7 @@ function Checked() {
   return <Problems error={data.map(({ problem, scenarios }) => problem + (scenarios.length ? ` (in ${scenarios.join(', ')})` : '')).join('\n')} />
 }
 
-if (!window.location.hash) go(link('explore'), true)
+if (!window.location.hash) go(link('boards'), true)
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={client}>

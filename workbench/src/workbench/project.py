@@ -101,8 +101,10 @@ class Settings(_File):
     """``project.yaml``.
 
     ``sweep`` is a specsolve axis as plain data; without one, a run is a single
-    solve. ``figures`` names a view with one row per scenario, the numbers the
-    page puts beside each. ``colors`` gives labels of a dimension a colour of
+    solve. ``reference`` names the scenario that the others are held against,
+    which comes first everywhere; without one, it is the first by name.
+    ``figures`` names a view with one row per scenario, the numbers the page
+    puts beside each; without one, they are the objective. ``colors`` gives labels of a dimension a colour of
     their own, as ``{generator: {wind: blue}}``. ``weights`` names the parameter
     that says how many each label of a dimension stands for, as ``{day: weight}``
     for typical days, and what is added up over it counts each that often.
@@ -116,6 +118,7 @@ class Settings(_File):
     levers: dict[str, Lever] = {}
     sweep: dict[str, Any] | None = None
     solver: Solver = Field(default_factory=Solver)
+    reference: str | None = None
     figures: str | None = None
     colors: dict[str, dict[str, Color]] = {}
     weights: dict[str, str] = {}
@@ -127,7 +130,7 @@ class Settings(_File):
 
 
 class Tile(_File):
-    """One view, or one entry of the spec, as a table or a chart.
+    """One view, or one entry of the spec, as a table or a chart, or a summary of what tells the scenarios apart.
 
     A chart names columns. ``bar`` stacks what ``color`` tells apart and lies on
     its side where ``y`` is text, ``grouped`` puts it side by side, and
@@ -142,9 +145,14 @@ class Tile(_File):
     the last it names. ``every`` cuts a long scale on a channel into steps, as
     ``{snapshot: day}`` or ``{hour: 24}``, and draws the average of each, or
     what ``over`` says of it.
+
+    With ``summary``, it is one the page knows how to make: ``figures``, the key
+    figures of every scenario side by side, or ``differences``, what each of the
+    others sets and does otherwise than the first.
     """
 
     title: str
+    summary: Literal['figures', 'differences'] | None = None
     view: str | None = None
     show: str | None = None
     mark: Literal['table', 'bar', 'grouped', 'line', 'area', 'cells'] = 'table'
@@ -172,8 +180,14 @@ class Tile(_File):
 
     @model_validator(mode='after')
     def _named(self) -> Self:
-        if (self.view is None) == (self.show is None):
-            raise ValueError("a tile names a view, or an entry of the spec as 'show', and not both")
+        if [self.summary, self.view, self.show].count(None) != 2:
+            raise ValueError(
+                "a tile names a view, an entry of the spec as 'show', or a 'summary', and one of them alone"
+            )
+        if self.summary and (
+            more := self.model_dump(exclude_defaults=True).keys() - {'title', 'summary', 'description'}
+        ):
+            raise ValueError(f"a summary is laid out by the page, so leave '{min(more)}' out")
         if self.show is None and (self.at or self.over or self.range or self.every):
             raise ValueError("'at', 'range', 'every' and 'over' go with 'show'. Narrow a view in its query")
         if self.show is not None and getattr(self, self._implied) is not None:
@@ -202,6 +216,18 @@ class Dashboard(_File):
     description: str = ''
     filters: dict[str, Literal['one', 'many']] = {}
     tiles: list[Tile] = Field(min_length=1)
+
+
+#: The page to start on where a project has not written ``dashboards/overview.yaml``.
+OVERVIEW = Dashboard(
+    title='Overview',
+    description='What each case comes to, and what makes it differ from the first.',
+    filters={'scenario': 'many'},
+    tiles=[
+        Tile(title='Key figures', summary='figures'),
+        Tile(title='What makes the difference', summary='differences'),
+    ],
+)
 
 
 @dataclass(frozen=True)
@@ -236,7 +262,8 @@ class Project:
         files = sorted((self.root / 'scenarios').glob('*.yaml'))
         if not files:
             raise ProjectError('scenarios/ has no scenario. Write scenarios/base.yaml; it may be empty')
-        return {file.stem: self._read(file, Scenario) for file in files}
+        found = {file.stem: self._read(file, Scenario) for file in files}
+        return {name: found[name] for name in sorted(found, key=lambda name: name != self.settings.reference)}
 
     @cached_property
     def views(self) -> dict[str, str]:
@@ -245,7 +272,9 @@ class Project:
 
     @cached_property
     def dashboards(self) -> dict[str, Dashboard]:
-        return {file.stem: self._read(file, Dashboard) for file in sorted((self.root / 'dashboards').glob('*.yaml'))}
+        """The files under ``dashboards/``, by name, the ``overview`` first. A project that has written none has one."""
+        files = sorted((self.root / 'dashboards').glob('*.yaml'))
+        return {'overview': OVERVIEW} | {file.stem: self._read(file, Dashboard) for file in files}
 
     def case(self, scenario: str, changes: Mapping[str, Value] | None = None) -> Case:
         """The scenario, with *changes* to its levers on top.

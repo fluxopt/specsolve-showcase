@@ -24,6 +24,8 @@ interface Workspace {
   known: Case[]
   /** The cases that are ticked, all of them with an answer. */
   cases: string[]
+  /** Those of them that the reader ticked, and none where the page picked them. */
+  chosen: string[]
   setCases: (cases: string[]) => void
   kept: Kept
   /** Keep a part of every quantity, and draw it as the view is, or as *view* has it. */
@@ -41,6 +43,9 @@ interface Workspace {
   await: (label: string) => void
 }
 
+/** How many cases are on a page before any is ticked. */
+const FIRST = { boards: 8, other: 2 }
+
 const Context = createContext<Workspace | null>(null)
 export const useWorkspace = () => use(Context)!
 
@@ -56,8 +61,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const known = useMemo(() => casesOf(project.data, runs, states, jobs, figures), [project.data, runs, states, jobs, figures])
   const answered = known.filter((one) => one.run?.status === 'optimal').map((one) => one.name)
   const wanted = place.asked.getAll('case')
-  const picked = answered.filter((name) => wanted.includes(name))
-  const cases = picked.length ? picked : answered.slice(0, 2)
+  const chosen = answered.filter((name) => wanted.includes(name))
+  const cases = chosen.length ? chosen : answered.slice(0, place.tab === 'boards' ? FIRST.boards : FIRST.other)
   const setCases = (some: string[]) => go(link(place.tab, place.name, said(place.asked, 'case', some)))
 
   const awaited = useRef(new Set<string>())
@@ -80,21 +85,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   if (!project.data || !entries.data) return <main className="alone note">Reading the project…</main>
 
   const dims = Object.fromEntries(entries.data.dimensions.map((dim) => [dim.name, dim]))
-  const chosen = viewIn(place.asked)
-  const entry = chosen.view ? named(entries.data.entries, chosen.view.show) : richest(entries.data.entries)
-  const scope = entry && cases.length ? { entry, dims, cases, ...chosen.kept } : null
-  const view = scope && viewed(chosen.view, scope)
-  const show = (next: View | null, kept: Kept, some = cases, quietly = false) => {
+  const wants = viewIn(place.asked)
+  const entry = wants.view ? named(entries.data.entries, wants.view.show) : richest(entries.data.entries)
+  const scope = entry && cases.length ? { entry, dims, cases, ...wants.kept } : null
+  const view = scope && viewed(wants.view, scope)
+  const show = (next: View | null, kept: Kept, some = chosen, quietly = false) => {
     const from = place.asked.get('from')
     go(link('explore', '', { ...asked(next, kept, some), ...(from && next?.show === view?.show && { from }) }), quietly)
   }
   const workspace: Workspace = {
-    place, project: project.data, known, cases, setCases, entries: entries.data.entries, dims, scope, view, figures,
-    kept: chosen.kept,
+    place, project: project.data, known, cases, chosen, setCases, entries: entries.data.entries, dims, scope, view, figures,
+    kept: wants.kept,
     setKept: (kept, next = view) => show(next, kept),
-    setView: (next, quietly) => show(next, chosen.kept, cases, quietly),
-    to: (table, some = cases) =>
-      link('explore', '', asked({ show: table, mark: null, x: null, color: null, facet: null, at: view?.at ?? {}, over: {}, every: {} }, chosen.kept, some)),
+    setView: (next, quietly) => show(next, wants.kept, chosen, quietly),
+    to: (table, some = chosen) =>
+      link('explore', '', asked({ show: table, mark: null, x: null, color: null, facet: null, at: view?.at ?? {}, over: {}, every: {} }, wants.kept, some)),
     await: (label) => void awaited.current.add(label),
   } // prettier-ignore
   return <Context value={workspace}>{children}</Context>

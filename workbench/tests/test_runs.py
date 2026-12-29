@@ -20,8 +20,9 @@ def test_a_question_asked_again_is_read_back(dispatch, tmp_path: Path):
     assert archive.stat().st_mtime_ns == written, 'the archive is left as it was'
 
 
-def test_two_scenarios_with_one_question_are_one_run(solved):
-    project, folder = solved
+def test_two_scenarios_with_one_question_are_one_run(solved, tmp_path: Path):
+    project, shared = solved
+    folder = shutil.copytree(shared, tmp_path / 'runs')
     scenario, _ = run(project, 'cheap_solar', runs=folder)
     by_hand, solved_now = run(project, 'base', {'solar_cost': 0.6}, runs=folder)
     assert (by_hand.run, solved_now) == (scenario.run, False)

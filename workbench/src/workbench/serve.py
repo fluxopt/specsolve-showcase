@@ -14,12 +14,12 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import mathspec
 import polars as pl
 import polars.selectors as cs
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -181,7 +181,9 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
         def work() -> dict[str, Any] | None:
             found = Project(root)
             rows = effects.figures(Warehouse(found, folder))
-            return None if rows is None else table(rows) | {'note': sql.note(found.views[found.settings.figures])}
+            view = found.settings.figures
+            note = sql.note(found.views[view]) if view else 'The objective of each scenario.'
+            return None if rows is None else table(rows) | {'note': note}
 
         return remembered('figures', work)
 
@@ -198,6 +200,17 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
     @app.get('/api/compare')
     def compare(one: str, other: str) -> dict[str, Any]:
         return remembered(('compare', one, other), lambda: _compared(Project(root), folder, one, other))
+
+    @app.get('/api/differences')
+    def differences(case: Annotated[list[str] | None, Query()] = None) -> dict[str, Any]:
+        def work() -> dict[str, Any]:
+            warehouse = Warehouse(Project(root), folder)
+            cases = effects.answered(warehouse, case)
+            found = {of: effects.moved(warehouse, cases, of) for of in effects.OF}
+            others = {name: {of: moves[name] for of, moves in found.items()} for name in cases[1:]}
+            return {'first': cases[0] if cases else None, 'others': others}
+
+        return remembered(('differences', *(case or [])), work)
 
     @app.get('/api/changes')
     def changed(since: Literal['HEAD', 'main'] = 'HEAD') -> dict[str, Any] | None:
@@ -221,27 +234,21 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
 
 def _compared(project: Project, folder: Path, one: str, other: str) -> dict[str, Any]:
     found = runs.compare(folder, one, other)
-    moved = {
+    sources = {
         name: None if rows is None else table(rows.head(ROWS)) | {'height': rows.height}
         for name, rows in found['sources'].items()
     }
     effect = effects.read(project, folder, one, other)
-    judged = effect['figures']
-    return found | {
-        'sources': moved,
+    figures = effect['figures']
+    return found | effect | {
+        'sources': sources,
         'objective': table(found['objective']),
-        'figures': None if judged is None else table(judged),
-        'moved': [entry | {'at': _named(entry['at'])} for entry in effect['moved']],
-    }
+        'figures': None if figures is None else table(figures),
+    }  # fmt: skip
 
 
 def _drawn(tile: dict[str, Any]) -> dict[str, Any]:
     return tile | table(tile['rows']) if 'rows' in tile else tile
-
-
-def _named(at: dict[str, Any]) -> dict[str, Any]:
-    """A coordinate as JSON has it, each label as a cell of its own table is."""
-    return table(pl.DataFrame([at]))['rows'][0] if at else {}
 
 
 def table(rows: pl.DataFrame) -> dict[str, Any]:

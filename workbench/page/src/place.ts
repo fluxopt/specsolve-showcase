@@ -1,7 +1,7 @@
 /** Where the reader is, kept after the `#`: a link has the tab and all that was chosen on it, and Back undoes a choice. */
 import { useSyncExternalStore } from 'react'
 
-export const TABS = { explore: 'Explore', boards: 'Boards', review: 'Review', model: 'Model', sql: 'SQL' } as const
+export const TABS = { boards: 'Boards', explore: 'Explore', review: 'Review', model: 'Model', sql: 'SQL' } as const
 export type Tab = keyof typeof TABS
 export interface Place {
   tab: Tab
@@ -22,7 +22,7 @@ export function usePlace(): Place {
   const hash = useSyncExternalStore(subscribe, () => window.location.hash)
   const [path = '', query = ''] = hash.replace(/^#\/?/, '').split('?')
   const [tab = '', name = ''] = path.split('/')
-  const place = { tab: tab in TABS ? (tab as Tab) : 'explore', name: decodeURIComponent(name), asked: new URLSearchParams(query) }
+  const place = { tab: tab in TABS ? (tab as Tab) : 'boards', name: decodeURIComponent(name), asked: new URLSearchParams(query) }
   left.set(place.tab, place)
   return place
 }
@@ -45,7 +45,7 @@ export function said(asked: URLSearchParams, key: string, some: string[]): URLSe
   return next
 }
 
-/** Another tab as it was left, with the cases that are ticked now. */
+/** Another tab as it was left, with the *cases* that are ticked now, or with its own where none was. */
 export function back(tab: Tab, cases: string[]): string {
   const was = left.get(tab)
   return link(tab, was?.name, said(was?.asked ?? new URLSearchParams(), 'case', cases))

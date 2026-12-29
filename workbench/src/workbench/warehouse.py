@@ -71,7 +71,7 @@ class Warehouse:
         self.project, self.runs, self.known = project, runs, every(runs)
         if not self.known:
             raise ProjectError(f'{runs} has no run yet. Solve one first: workbench run')
-        self._con, self._defined, self._columns = _connection(runs), set(), {}
+        self._con, self._defined, self._columns, self._told = _connection(runs), set(), {}, {}
         self.slices = bindings.sliced(project)
         self.order = list(project.scenarios if cases is None else cases)
         _create(self._con, 'scenarios', _scenarios(project, _latest(self.known) if cases is None else cases))
@@ -102,6 +102,12 @@ class Warehouse:
             raise ProjectError(str(error)) from error
         finally:
             timer.cancel()
+
+    def told(self, text: str) -> pl.DataFrame:
+        """The rows of *text*, asked once: for the few rows that every chart of a dimension needs again."""
+        if text not in self._told:
+            self._told[text] = self.query(text)
+        return self._told[text]
 
     def columns(self, table: str) -> pl.Schema:
         """The columns of a table over the runs, by its name with its schema.

@@ -21,7 +21,7 @@ async function drag(page: Page, from: number, to: number) {
 }
 
 test('a year opens as a chart of its days, and says so', async ({ page }) => {
-  await page.goto('/')
+  await page.goto('/#/explore')
   await expect(page.locator('main figure')).toHaveCount(2)
   await expect(chosen(page)).toHaveText('Each day, as it fits')
   await expect(page.locator('main')).toContainText('Added up over bus (10), then the average over each day, counted by hours.')

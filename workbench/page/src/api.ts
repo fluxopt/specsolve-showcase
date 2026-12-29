@@ -80,9 +80,10 @@ export interface Dimension {
 /** How labels are put together: added up, averaged, or the highest or lowest of them. */
 export type How = 'sum' | 'mean' | 'max' | 'min'
 export type Mark = 'table' | 'bar' | 'grouped' | 'line' | 'area' | 'cells'
-/** A tile as a dashboard file has it: of a view by its columns, or of an entry, whose value is the number drawn. */
+/** A tile as a dashboard file has it: of a view by its columns, of an entry, whose value is the number drawn, or a summary. */
 export interface Tile {
   title: string
+  summary: 'figures' | 'differences' | null
   view: string | null
   show: string | null
   mark: Mark
@@ -112,8 +113,8 @@ export interface Dashboard {
   filters: Filter[]
   labels: Labels
   tiles: Shown[]
-  /** What the file was when it was read, to say so when it is saved. */
-  digest: string
+  /** What the file was when it was read, to say so when it is saved, or `null` where the project has none yet. */
+  digest: string | null
 }
 export interface Board {
   digest: string | null
@@ -123,12 +124,16 @@ export interface Board {
   tiles: { was: number | null; tile: Tile }[]
 }
 
-export interface Moved {
-  table: string
-  share: number
+/** How far an entry is from what it is in another case, as `effects.py` has it: whole, or at the label its change is in. */
+export interface Move {
+  tile: Tile
   at: Row
-  before: number
-  after: number
+  before: number | null
+  after: number | null
+  how: string
+  said: string
+  unit: string
+  share: number
 }
 
 export interface Comparison {
@@ -138,7 +143,8 @@ export interface Comparison {
   sources: Record<string, (Table & { height: number }) | null>
   objective: Table
   figures: Table | null
-  moved: Moved[]
+  quantities: Move[]
+  prices: Move[]
 }
 export interface Model {
   markdown: string
@@ -245,7 +251,7 @@ export const useChanges = (since: 'HEAD' | 'main') =>
   useQuery({ queryKey: ['changes', since], queryFn: () => call<Changes | null>(`changes?since=${since}`), staleTime: 20_000 })
 
 const dashboard = (name: string, chosen: URLSearchParams) => call<Dashboard>(`dashboards/${encodeURIComponent(name)}?${chosen}`)
-const FIELDS = ['title', 'view', 'show', 'mark', 'x', 'y', 'color', 'facet', 'at', 'range', 'every', 'over', 'unit', 'description'] as const
+const FIELDS = ['title', 'summary', 'view', 'show', 'mark', 'x', 'y', 'color', 'facet', 'at', 'range', 'every', 'over', 'unit', 'description'] as const
 /** A tile as a file has it, without the rows it came with. */
 export const bare = (tile: Tile) => Object.fromEntries(FIELDS.map((field) => [field, tile[field]])) as unknown as Tile
 
@@ -260,6 +266,10 @@ const reread = (first: string) => {
   return client.invalidateQueries({ queryKey: [first] })
 }
 
+/** What a new file has to be told of *filters*. One that is there keeps its own. */
+export const filed = ({ digest, filters }: Dashboard): Pick<Board, 'filters'> =>
+  digest === null ? { filters: Object.fromEntries(filters.map(({ column, pick }) => [column, pick])) } : {}
+
 export const useSaveBoard = () =>
   useMutation({ mutationFn: ({ name, board }: { name: string; board: Board }) => save(name, board), onSettled: after(() => reread('dashboard')) })
 const save = (name: string, board: Board) => call<{ digest: string }>(`dashboards/${name}`, post(board, 'PUT'))
@@ -267,7 +277,7 @@ const save = (name: string, board: Board) => call<{ digest: string }>(`dashboard
 /** What was changed on a board and is not in its file yet: the title, and each tile by its place in the file. */
 export interface Draft {
   /** The file that the places are of. */
-  digest: string
+  digest: string | null
   title: string
   tiles: { was: number; title: string }[]
 }
@@ -283,7 +293,7 @@ export const usePin = () =>
       const tile = of(board)
       if (at !== null && tiles[at]) tiles[at] = { was: at, tile }
       else tiles.push({ was: null, tile })
-      const { digest } = await save(name, { digest: board.digest, title: board.title, description: board.description, tiles })
+      const { digest } = await save(name, { digest: board.digest, title: board.title, description: board.description, ...filed(board), tiles })
       const draft = drafts.get(name)
       if (draft?.digest !== board.digest) return
       const added = tiles.length > board.tiles.length ? [{ was: tiles.length - 1, title: tile.title }] : []
@@ -304,6 +314,15 @@ export const useDashboard = (name: string, chosen: URLSearchParams) =>
     queryFn: () => dashboard(name, chosen),
     enabled: name !== '',
     placeholderData: (before, query) => (query?.queryKey[1] === name ? before : undefined),
+  })
+
+/** What makes each of *cases* differ from the first of them. */
+export const useDifferences = (cases: string[]) =>
+  useQuery({
+    queryKey: ['differences', cases],
+    queryFn: () => call<{ first: string | null; others: Record<string, { quantities: Move[]; prices: Move[] }> }>(`differences?${new URLSearchParams(cases.map((one) => ['case', one]))}`),
+    enabled: cases.length > 0,
+    placeholderData: (before) => before,
   })
 
 export const useCompare = (one: string, other: string) =>

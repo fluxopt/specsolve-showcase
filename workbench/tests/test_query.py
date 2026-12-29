@@ -85,7 +85,12 @@ def test_a_program_reads_every_command_as_json(dispatch, tmp_path: Path, capsys)
     assert answered('run', 'base', '--set', 'demand=1.4')[0]['solved'] is False, 'peak asked the same'
     assert answered('query', 'select count(*) as n from scenarios') == [{'n': 4}], 'four labels, over three runs'
     assert answered('inputs', 'peak', 'load')[1]['value'] == pytest.approx(126)
-    assert answered('compare', 'base', 'peak')['levers'] == {'demand': [1.0, 1.4]}
+    found = answered('compare', 'base', 'peak')
+    assert found['levers'] == {'demand': [1.0, 1.4]}
+    (output,) = found['quantities']
+    assert (output['tile']['show'], output['before'], output['after']) == ('primal.p', 130, pytest.approx(182))
+    main(['compare', '--project', str(project.root), 'base', 'peak'])
+    assert 'p: 130 -> 182, added up' in capsys.readouterr().out, 'a person reads it on one line'
 
 
 @pytest.mark.parametrize(

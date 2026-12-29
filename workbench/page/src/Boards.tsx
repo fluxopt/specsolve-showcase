@@ -1,31 +1,25 @@
 /** The dashboards of the project: charts side by side, each a few lines of a file that this page can rewrite. */
 import { useEffect, useState } from 'react'
 
-import { bare, drafts, useDashboard, useSaveBoard, useSolve, type Dashboard, type Draft, type Filter, type Shown } from './api'
-import { Drawing } from './Explore'
+import { bare, drafts, filed, useDashboard, useSaveBoard, useSolve, type Dashboard, type Draft, type Filter, type Shown } from './api'
+import { Drawing, Unsolved } from './Explore'
 import { label } from './format'
 import { Pick, Problems, Segment, Whole } from './parts'
 import { go, link, said } from './place'
 import { keep as query } from './Sql'
+import { Differences, KeyFigures } from './Summary'
 import { asked, nameOf, viewOf } from './view'
 import { useWorkspace } from './workspace'
 
 export function Boards() {
-  const { place, project, cases } = useWorkspace()
-  const names = Object.keys(project.dashboards)
-  const name = place.name || names[0] || ''
-  if (!name)
-    return (
-      <>
-        <h1>No board yet</h1>
-        <p className="lede">Open a quantity and press Add to board.</p>
-      </>
-    )
+  const { place, project, cases, chosen } = useWorkspace()
+  const name = place.name || Object.keys(project.dashboards)[0]!
+  if (cases.length === 0) return <Unsolved />
   return (
     <>
       <nav className="boards" aria-label="Boards">
         {Object.entries(project.dashboards).map(([one, title]) => (
-          <a key={one} href={link('boards', one, { case: cases })} aria-current={one === name ? 'page' : undefined}>
+          <a key={one} href={link('boards', one, { case: chosen })} aria-current={one === name ? 'page' : undefined}>
             {title}
           </a>
         ))}
@@ -64,7 +58,7 @@ function Board({ name }: { name: string }) {
   }
   const keep = () => {
     const tiles = now.tiles.map(({ was, title }) => ({ was, tile: { ...bare(data.tiles[was]!), title } }))
-    save.mutate({ name, board: { digest: now.digest, title: now.title, description: data.description, tiles } }, { onSuccess: () => change(null) })
+    save.mutate({ name, board: { digest: now.digest, title: now.title, description: data.description, ...filed(data), tiles } }, { onSuccess: () => change(null) })
   }
   return (
     <>
@@ -183,9 +177,11 @@ function TileCard({ tile, at, name, board, rename, earlier, later, remove }: Pla
         {tile.mark !== 'table' && 'rows' in tile && (
           <Segment of={[['chart', 'Chart'], ['table', 'Table']] as const} on={as} pick={setAs} name={`${tile.title} as`} />
         )}
-        <button title={tile.show ? `Open ${nameOf(tile.show)} in the explorer` : `Open the view ${tile.view}`} onClick={open}>
-          Open
-        </button>
+        {!tile.summary && (
+          <button title={tile.show ? `Open ${nameOf(tile.show)} in the explorer` : `Open the view ${tile.view}`} onClick={open}>
+            Open
+          </button>
+        )}
         <button aria-label={`Move ${tile.title} earlier`} title="Move earlier" disabled={!earlier} onClick={earlier}>
           ←
         </button>
@@ -198,7 +194,7 @@ function TileCard({ tile, at, name, board, rename, earlier, later, remove }: Pla
       </header>
       {tile.description && <p className="note">{tile.description}</p>}
       <Whole of={board} what="This tile">
-        <Drawing shown={tile} labels={board.labels} as={as === 'table' ? 'table' : tile.mark} height={230} />
+        {tile.summary === 'figures' ? <KeyFigures /> : tile.summary ? <Differences /> : <Drawing shown={tile} labels={board.labels} as={as === 'table' ? 'table' : tile.mark} height={230} />}
       </Whole>
     </section>
   )

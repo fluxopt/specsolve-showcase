@@ -1,14 +1,13 @@
 /** A change, as the files it is and as what it does to the results. */
 import { useState } from 'react'
 
-import { useChanges, useCompare, useSolve, useTile, type Asking, type Changes, type Comparison, type Moved, type Row, type Table } from './api'
+import { useChanges, useCompare, useSolve, useTile, type Asking, type Changes, type Comparison, type Move, type Row, type Table } from './api'
 import { DataTable, Grid } from './DataTable'
 import { Drawing, FigureTable } from './Explore'
-import { heading } from './chart'
-import { change, short } from './format'
 import { Problems, Segment } from './parts'
 import { go, link, said } from './place'
-import { arranged, nameOf, settled, tileOf } from './view'
+import { Moves } from './Summary'
+import { arranged, moved, nameOf, settled, tileOf, type Scope, type View } from './view'
 import { useWorkspace } from './workspace'
 
 type Since = 'HEAD' | 'main' | 'cases'
@@ -183,51 +182,43 @@ function Difference({ one, other, names, wide }: Compared) {
 }
 
 function Answer({ data, names }: { data: Comparison; names: [string, string] }) {
-  const [picked, setPicked] = useState(0)
+  const [picked, setPicked] = useState(data.quantities[0] ?? data.prices[0])
   const [all, setAll] = useState(false)
   const ended = data.objective.rows.flatMap((row) => [row.termination_condition, row.termination_condition_other]).filter((how) => how !== undefined && how !== 'optimal')
   if (ended.length > 0) return <p>One of them has no answer: {String(ended[0])}. Its case on the left says why.</p>
-  if (data.moved.length === 0) return <p>Every number of the answer is the same.</p>
-  const shown = all ? data.moved : data.moved.slice(0, MOST)
+  if (!picked) return <p>Every number of the answer is the same.</p>
+  const some = (moves: Move[]) => (all ? moves : moves.slice(0, MOST))
+  const more = Math.max(data.quantities.length, data.prices.length) > MOST && !all
   const [one, other] = names
+  const name = (move: Move) => (
+    <button className="plain" aria-pressed={move === picked} onClick={() => setPicked(move)}>
+      {nameOf(move.tile.show!)}
+    </button>
+  )
   return (
     <>
       {data.figures && <FigureTable table={{ ...data.figures, rows: ['one', 'other'].flatMap((side) => data.figures!.rows.filter((row) => row.scenario === side)) }} called={{ one, other }} />}
-      <h3>What moved, and where it moved most</h3>
-      <Grid head={['', 'at', one, other, '']} text={[1]} label="What moved">
-        {shown.map((entry, at) => (
-          <tr key={entry.table} aria-selected={at === picked}>
-            <th scope="row">
-              <button className="plain" aria-pressed={at === picked} onClick={() => setPicked(at)}>
-                <code>{nameOf(entry.table)}</code>
-              </button>
-            </th>
-            <td className="text">{Object.keys(entry.at).map((dim) => heading(dim, entry.at)).join(', ')}</td>
-            <td>{short(entry.before)}</td>
-            <td>{short(entry.after)}</td>
-            <td>
-              <small>{change(entry.before, entry.after)}</small>
-            </td>
-          </tr>
-        ))}
-      </Grid>
-      {data.moved.length > shown.length && (
+      <h3>
+        What moved <small>from {one} to {other}, most first</small>
+      </h3>
+      <Moves title="Quantities" moves={some(data.quantities)} name={name} picked={picked} />
+      <Moves title="Prices" moves={some(data.prices)} name={name} picked={picked} />
+      {more && (
         <button className="plain" onClick={() => setAll(true)}>
-          Show all {data.moved.length}
+          Show all {data.quantities.length + data.prices.length}
         </button>
       )}
-      <Before moved={shown[picked]!} runs={data.runs} names={names} />
+      <Before move={picked} runs={data.runs} names={names} />
     </>
   )
 }
 
-/** The entry that is picked, of both runs, held where it moved most. */
-function Before({ moved, runs, names }: { moved: Moved; runs: [string, string]; names: [string, string] }) {
+/** The entry that is picked, of both runs, held at the label where it moved. */
+function Before({ move, runs, names }: { move: Move; runs: [string, string]; names: [string, string] }) {
   const { entries, dims, to, known } = useWorkspace()
-  const entry = entries.find((one) => one.table === moved.table)
+  const entry = entries.find((one) => one.table === move.tile.show)
   const scope = entry && { entry, dims, cases: names, keep: {}, range: {} }
-  const at = Object.fromEntries(Object.entries(moved.at).map(([dim, one]) => [dim, String(one)]))
-  const view = scope && settled({ ...arranged(scope), at, over: {} }, scope)
+  const view = scope && alongside(move, scope)
   const { data } = useTile(scope && view ? tileOf(view, scope) : null, { [names[0]]: runs[0], [names[1]]: runs[1] })
   if (!entry || !data) return null
   const cases = names.every((name) => known.some((one) => one.name === name)) ? names : undefined
@@ -247,6 +238,15 @@ function Before({ moved, runs, names }: { moved: Moved; runs: [string, string]; 
       <Drawing shown={data} labels={data.labels} height={230} />
     </>
   )
+}
+
+/** The usual view of an entry, with the label where it moved in place of its dimension. */
+function alongside(move: Move, scope: Scope): View {
+  const view = arranged(scope)
+  return Object.entries(move.at).reduce((held, [dim, one]) => {
+    const next = moved(held, dim, 'at', scope)
+    return settled({ ...next, at: { ...next.at, [dim]: String(one) } }, scope)
+  }, view)
 }
 
 function Asked({ data, names }: { data: Comparison; names: [string, string] }) {

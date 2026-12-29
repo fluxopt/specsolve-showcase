@@ -18,6 +18,8 @@ from workbench import aggregate, sql
 from workbench.project import Dashboard, Project, ProjectError, Tile
 from workbench.warehouse import SEARCHED, SECONDS, Warehouse
 
+#: What a summary has to be narrowed by.
+SUMMED = pl.Schema({'scenario': pl.String})
 #: How many rows a tile may have. More than a page can draw, and a sign that the view should aggregate.
 ROWS = 20_000
 
@@ -55,6 +57,8 @@ def _columns(
     tile: Tile, views: Mapping[str, pl.Schema], tables: Mapping[str, pl.Schema]
 ) -> pl.Schema | dict[str, pl.DataType] | str | None:
     """The columns *tile* may name, why there are none, or ``None`` for a view that is not among *views*."""
+    if tile.summary:
+        return SUMMED
     if tile.show is None:
         return views.get(tile.view)
     names = [tile.show] if '.' in tile.show else [f'{schema}.{tile.show}' for schema in SEARCHED]
@@ -163,7 +167,8 @@ def read(project: Project, name: str, chosen: Mapping[str, Sequence[str]], *, ru
         ``filters`` with the labels there are and the ones that were kept,
         ``labels`` with every label of each column that is no measure, in the
         order a chart lays them out and colours them, and ``tiles``, each with
-        its ``rows`` or the ``problem`` that kept it from having any. A tile of
+        its ``rows`` or the ``problem`` that kept it from having any. A summary
+        has neither, because :mod:`workbench.effects` makes it. A tile of
         an entry also has what was ``said`` of how its numbers were put
         together, and what there is to ``mind`` in them.
 
@@ -201,6 +206,8 @@ class _Page:
 
     def _schema(self, tile: Tile) -> pl.Schema | str:
         """The columns *tile* may name, or why there are none."""
+        if tile.summary:
+            return SUMMED
         try:
             if tile.show is None:
                 return self.warehouse.query(f'from {sql.name(tile.view)}', limit=0).schema
@@ -251,6 +258,8 @@ class _Page:
 
     def draw(self, tile: Tile, filters: list[dict[str, Any]]) -> dict[str, Any]:
         """The rows of *tile*, or the problem that keeps it from having any."""
+        if tile.summary:
+            return {}
         schema = self.schemas[_named(tile)]
         if isinstance(schema, str):
             return {'problem': schema}

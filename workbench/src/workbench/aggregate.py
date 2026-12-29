@@ -49,14 +49,14 @@ class Drawn:
     unit: str
 
 
-def draw(warehouse: Warehouse, tile: Tile, kept: Mapping[str, Sequence[Any]], limit: int) -> Drawn:
+def draw(warehouse: Warehouse, tile: Tile, kept: Mapping[str, Sequence[Any]], limit: int | None) -> Drawn:
     """The numbers of an entry.
 
     Args:
         warehouse: The runs.
         tile: A tile with ``show``, every dimension of which is settled.
         kept: The labels to keep of a column, by a filter of the dashboard. What the tile says goes first.
-        limit: How many rows to return at most.
+        limit: How many rows to return at most, or ``None`` for all.
 
     Raises:
         ProjectError: What DuckDB refuses, or a weight that some run has not or that no one number stands for.
@@ -95,7 +95,7 @@ class _Entry:
             self._refuse_gaps(dim, by)
         return weights
 
-    def drawn(self, limit: int) -> Drawn:
+    def drawn(self, limit: int | None) -> Drawn:
         columns = [dim for dim in self.dims if dim == self.slices and dim not in self.moving]
         columns = ['scenario', 'run', *columns, *(dim for dim in self.moving if dim != 'scenario')]
         text, mind = self._picked(columns), self._cautions()
@@ -272,7 +272,7 @@ class _Entry:
         there = self._labels(dim)
         named = sql.name(dim)
         kept = f'select distinct run, {named} from {there}{self._where([dim])}'
-        return self.warehouse.query(
+        return self.warehouse.told(
             f'select run, count(k.{named}) as kept, count(*) as every '
             f'from (select distinct run, {named} from {there}) left join ({kept}) as k using (run, {named}) group by run'
         )

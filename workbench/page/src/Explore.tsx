@@ -346,8 +346,8 @@ export function Figures() {
   )
 }
 
-/** A row a case, under the names *called* gives them, and a column a figure. */
-export function FigureTable({ table, called = {} }: { table: Table; called?: Record<string, string> }) {
+/** A row a case, under the names *called* gives them and with what there is to say *about* each, and a column a figure. */
+export function FigureTable({ table, called = {}, about }: { table: Table; called?: Record<string, string>; about?: (name: string) => string | undefined }) {
   const names = figuresIn(table)
   const [first] = table.rows
   const by = (name: string, row: Row) => (row !== first && typeof first![name] === 'number' && typeof row[name] === 'number' ? change(first![name], row[name]) : '')
@@ -356,7 +356,10 @@ export function FigureTable({ table, called = {} }: { table: Table; called?: Rec
     <Grid head={['', ...names.map((name) => name.replaceAll('_', ' '))]} label="Key figures">
       {table.rows.map((row) => (
         <tr key={String(row.scenario)}>
-          <th scope="row">{called[String(row.scenario)] ?? String(row.scenario)}</th>
+          <th scope="row">
+            {called[String(row.scenario)] ?? String(row.scenario)}
+            {about && <small className="about">{about(String(row.scenario))}</small>}
+          </th>
           {names.map((name) => (
             <td key={name}>
               <b>{typeof row[name] === 'number' ? short(row[name] + 0) : '–'}</b>

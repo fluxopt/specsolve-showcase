@@ -49,7 +49,7 @@ def write(root: Path, files: dict[str, str | None]) -> Project:
         file = root / name
         file.parent.mkdir(parents=True, exist_ok=True)
         if text is None:
-            file.unlink()
+            file.unlink(missing_ok=True)
         else:
             file.write_text(text)
     return Project(root)

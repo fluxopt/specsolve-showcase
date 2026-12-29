@@ -127,7 +127,7 @@ function framed(tile: Tile, columns: Table['columns'], every: Row[], labels: Lab
     value,
     along,
     sideways,
-    steps: cut && names === along ? cut : sideways ? distinct(rows, along) : ordered(rows, along, labels),
+    steps: cut && names === along ? cut : sideways && along !== 'scenario' ? distinct(rows, along) : ordered(rows, along, labels),
     of: cut ? distinct(every, names).length : null,
     down: tile.mark !== 'cells' ? [] : (cut ?? ordered(rows, tile.y!, labels)),
     low: -low < noise ? 0 : low,
@@ -356,7 +356,10 @@ function sort(rows: Row[], { tile, along, steps, kinds }: Frame): Row[] {
 }
 
 function heightOf({ tile, sideways, steps, down, kinds }: Frame, panels: number, tall = 280): number {
-  if (sideways) return 48 + steps.length * (tile.mark === 'grouped' ? Math.max(34, kinds.length * 20) : 34)
+  if (sideways) {
+    const least = tile.mark === 'grouped' ? Math.max(34, kinds.length * 20) : 34
+    return 48 + steps.length * Math.max(least, Math.min(60, (tall - 48) / steps.length))
+  }
   if (tile.mark === 'cells') return 48 + down.length * 34
   return panels > 1 ? Math.min(tall, panels > 3 ? 190 : 240) : tall
 }

@@ -11,7 +11,7 @@ import { useWorkspace } from './workspace'
 const FIRST = 'select * from scenarios'
 const MARKS: Mark[] = ['table', 'bar', 'grouped', 'line', 'area', 'cells']
 const CHANNELS = ['x', 'y', 'color', 'facet'] as const
-const NONE: Tile = { title: 'Your chart', view: 'your_view', show: null, mark: 'table', x: null, y: null, color: null, facet: null, at: {}, range: {}, every: {}, over: {}, unit: '', description: '' }
+const NONE: Tile = { title: 'Your chart', summary: null, view: 'your_view', show: null, mark: 'table', x: null, y: null, color: null, facet: null, at: {}, range: {}, every: {}, over: {}, unit: '', description: '' }
 const SCHEMAS = { source: 'inputs', primal: 'decisions', expression: 'results', dual: 'prices' }
 
 /** What was typed outlives a visit to another tab, and a board's tile can be opened here. */

@@ -6,7 +6,7 @@ workbench status                             which scenarios have changed since 
 workbench run base --set solar_cost=0.7      one, with a lever moved
 workbench inputs base cost                   what a binding returns
 workbench query headline                     a view, or one SELECT in quotes
-workbench compare base cheap_solar           what differs between two runs
+workbench compare base cheap_solar           what two runs ask differently, and what comes of it
 workbench serve                              the page, at http://localhost:8000
 """
 
@@ -23,7 +23,7 @@ import uvicorn
 import yaml
 from specsolve.errors import SpecsolveError
 
-from workbench import bindings, runs, warehouse
+from workbench import bindings, effects, runs, warehouse
 from workbench.check import check
 from workbench.project import Project, ProjectError, Value
 from workbench.serve import create_app
@@ -67,7 +67,7 @@ def _parser() -> argparse.ArgumentParser:
         added.add_argument('--set', action='append', default=[], metavar='lever=value', help='move a lever; repeatable')
     query = command('query', _query, 'select from the runs')
     query.add_argument('sql', help='one SELECT, or the name of a view under views/')
-    compare = command('compare', _compare, 'print what differs between two runs')
+    compare = command('compare', _compare, 'print what two runs ask differently, and what comes of it')
     compare.add_argument('one', help='a scenario that has run, or a run')
     compare.add_argument('other', help='a scenario that has run, or a run')
     serve = command('serve', _serve, 'serve the page')
@@ -130,7 +130,7 @@ def _query(project: Project, folder: Path, args: argparse.Namespace) -> pl.DataF
 
 
 def _compare(project: Project, folder: Path, args: argparse.Namespace) -> dict[str, Any]:
-    found = runs.compare(folder, args.one, args.other)
+    found = runs.compare(folder, args.one, args.other) | effects.read(project, folder, args.one, args.other)
     if not args.json:
         print(f'{args.one} is run {found["runs"][0]}, {args.other} is run {found["runs"][1]}')
         for name, (one, other) in found['levers'].items():
@@ -142,7 +142,21 @@ def _compare(project: Project, folder: Path, args: argparse.Namespace) -> dict[s
             if rows is not None:
                 _shown(rows.head(5), args)
         _shown(found['objective'], args)
+        if found['figures'] is not None:
+            _shown(found['figures'], args)
+        for of in effects.OF:
+            print(f'{of} that move most:' if found[of] else f'no {of} move')
+            for move in found[of][:8]:
+                print(f'  {_moved(move)}')
     return found
+
+
+def _moved(move: effects.Move) -> str:
+    """One line for a person, as ``p, tech gas: 6766870 -> 6382005 MWh, added up``."""
+    at = ''.join(f', {dim} {label}' for dim, label in move.at.items())
+    before, after = ('none' if one is None else f'{one:.6g}' for one in (move.before, move.after))
+    name = move.tile.show.removeprefix('primal.').removeprefix('expression.')
+    return f'{name}{at}: {before} -> {after}{move.unit and f" {move.unit}"}{move.how and f", {move.how}"}'
 
 
 def _changes(args: argparse.Namespace) -> dict[str, Value]:
@@ -170,11 +184,15 @@ def _shown(table: pl.DataFrame, args: argparse.Namespace) -> pl.DataFrame:
 
 
 def _plain(found: Any) -> Any:
-    """*found* with every table as a list of rows."""
+    """*found* with every table as a list of rows, and every move as a file would have it."""
     if isinstance(found, pl.DataFrame):
         return found.to_dicts()
     if isinstance(found, dict):
         return {key: _plain(value) for key, value in found.items()}
+    if isinstance(found, list):
+        return [_plain(one) for one in found]
+    if isinstance(found, effects.Move):
+        return vars(found) | {'tile': found.tile.model_dump(exclude_defaults=True)}
     return found
 
 

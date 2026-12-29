@@ -48,10 +48,37 @@ def states(client: TestClient) -> dict[str, str]:
     [
         'project', 'check', 'status', 'runs', 'jobs', 'dashboards/pathway', 'dashboards/dispatch?year=2045',
         'compare?one=base&other=no_new_gas', 'model/no_new_gas', 'entries', 'figures', 'changes', 'changes?since=main',
+        'dashboards/overview', 'differences', 'differences?case=nope',
     ],
 )  # fmt: skip
 def test_every_page_is_answered(client, path: str):
     assert client.get(f'/api/{path}').status_code == 200
+
+
+def test_the_differences_are_those_of_the_cases_asked_for(client):
+    found = client.get('/api/differences?case=no_new_gas&case=base').json()
+    assert found['first'] == 'base', 'whichever is asked for first'
+    assert list(found['others']) == ['no_new_gas']
+    opex = next(one for one in found['others']['no_new_gas']['quantities'] if one['tile']['show'] == 'expression.opex')
+    assert (opex['at'], opex['after'] < opex['before']) == ({'generator': 'gas'}, True)
+    assert client.get('/api/differences?case=base').json() == {'first': 'base', 'others': {}}
+    assert list(client.get('/api/differences').json()['others']) == [
+        'carbon_cap',
+        'cheap_solar',
+        'high_demand',
+        'no_new_gas',
+    ]
+
+
+def test_a_project_that_names_no_figures_has_the_objective(dispatch, tmp_path: Path):
+    root = dispatch({}).root
+    with TestClient(create_app(root, tmp_path / 'runs'), base_url='http://localhost') as client:
+        settled(client, client.post('/api/jobs', json={'scenario': 'base'}).json()['id'])
+        found = client.get('/api/figures').json()
+    assert (found['rows'], found['note']) == (
+        [{'scenario': 'base', 'objective': 3620}],
+        'The objective of each scenario.',
+    )
 
 
 def test_a_tile_is_drawn_and_kept_on_a_board(fresh):

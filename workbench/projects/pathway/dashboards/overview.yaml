@@ -1,0 +1,20 @@
+title: Overview
+description: What each scenario costs and emits from 2030 to 2045, and what makes it differ from the first.
+filters: {scenario: many}
+tiles:
+  - title: Key figures
+    summary: figures
+  - title: What the cost is made of
+    view: cost_parts
+    mark: bar
+    x: cost
+    y: scenario
+    color: part
+  - title: Emissions
+    show: emissions
+    mark: line
+    x: year
+    color: scenario
+    unit: tonnes a year
+  - title: What makes the difference
+    summary: differences

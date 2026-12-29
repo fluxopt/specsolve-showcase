@@ -104,9 +104,24 @@ def test_a_tile_with_a_problem_leaves_the_others_alone(pathway, solved):
     assert fine['rows'].height == 5, 'one row per scenario'
 
 
+def test_every_project_has_an_overview_that_comes_first(pathway, solved):
+    """Until the project writes its own, which is a file like any other."""
+    without = pathway({'dashboards/overview.yaml': None})
+    assert list(without.dashboards) == ['overview', 'dispatch', 'pathway']
+    own = pathway({'dashboards/overview.yaml': 'title: Mine\ntiles: [{title: All, summary: differences}]'})
+    assert list(own.dashboards) == ['overview', 'dispatch', 'pathway']
+    assert (without.dashboards['overview'].title, own.dashboards['overview'].title) == ('Overview', 'Mine')
+    found = read(without, solved[1], 'overview', scenario=['base', 'carbon_cap'])
+    assert found['filters'][0]['chosen'] == ['base', 'carbon_cap']
+    assert [tile['summary'] for tile in found['tiles']] == ['figures', 'differences']
+    assert not any({'rows', 'problem'} & tile.keys() for tile in found['tiles']), 'a summary is asked for on its own'
+
+
 def test_a_dashboard_there_is_none_of(solved):
     project, runs = solved
-    with pytest.raises(ProjectError, match=r'dashboards/nope\.yaml does not exist\. There are: dispatch, pathway'):
+    with pytest.raises(
+        ProjectError, match=r'dashboards/nope\.yaml does not exist\. There are: overview, dispatch, pathway'
+    ):
         read(project, runs, 'nope')
 
 

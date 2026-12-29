@@ -1,0 +1,21 @@
+title: Overview
+description: What the year costs in each scenario, and what makes it differ from the first.
+filters: {scenario: many}
+tiles:
+  - title: Key figures
+    summary: figures
+  - title: What the cost is made of
+    view: cost_parts
+    mark: bar
+    x: cost
+    y: scenario
+    color: tech
+    unit: EUR
+  - title: Energy by technology
+    show: p
+    mark: bar
+    x: scenario
+    color: tech
+    over: {snapshot: sum, bus: sum}
+  - title: What makes the difference
+    summary: differences

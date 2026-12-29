@@ -243,7 +243,7 @@ export function tileOf(view: View, scope: Scope, title = nameOf(view.show)): Til
   const mark = view.mark === 'bar' && view.color !== null && !stacks(view, scope) ? 'grouped' : view.mark!
   const cells = view.mark === 'cells'
   return {
-    title, view: null, show: kindOf(scope.entry) === 'dual' ? view.show : nameOf(view.show), mark, x: view.x, y: cells ? view.color : null, color: cells ? null : view.color,
+    title, summary: null, view: null, show: kindOf(scope.entry) === 'dual' ? view.show : nameOf(view.show), mark, x: view.x, y: cells ? view.color : null, color: cells ? null : view.color,
     facet: view.facet, at, range, every, over: view.over, unit: '', description: '',
   } // prettier-ignore
 }

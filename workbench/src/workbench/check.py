@@ -13,9 +13,11 @@ def check(project: Project) -> dict[str, list[str]]:
     """Every problem, with the scenarios it is in where that is not all of them."""
     try:
         scenarios, unread, _ = list(project.scenarios), set(bindings.files(project)), project.dashboards
-        unmeasured, prices = set(project.settings.units), set()
+        unmeasured, prices, first = set(project.settings.units), set(), project.settings.reference
     except ProjectError as error:
         return {problem: [] for problem in error.problems}
+    if first is not None and first not in scenarios:
+        return {f'project.yaml: reference: scenarios/{first}.yaml does not exist': []}
     found: dict[str, list[str]] = {}
     for scenario in scenarios:
         try:

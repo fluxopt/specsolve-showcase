@@ -34,5 +34,3 @@ tiles:
     y: carbon_price
     color: scenario
     unit: per tonne
-  - title: Every number of the overview
-    view: headline

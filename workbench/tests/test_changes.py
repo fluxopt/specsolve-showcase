@@ -1,12 +1,11 @@
-"""A change is its files, the scenarios it reaches, and what it does to their results."""
+"""A change is its files and the scenarios it reaches."""
 
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from workbench import Project, changes, effects, run
-from workbench.runs import find
+from workbench import Project, changes, run
 
 
 def git(root: Path, *command: str) -> None:
@@ -85,39 +84,3 @@ def test_a_branch_is_compared_with_where_it_left_main(committed, tmp_path: Path)
     assert changes.read(project, tmp_path / 'runs')['files'] == [], 'all of it is committed'
     found = changes.read(project, tmp_path / 'runs', 'main')
     assert ([file['path'] for file in found['files']], found['branch']) == (['scenarios/new.yaml'], True)
-
-
-def test_the_effect_is_the_figures_and_what_moved_most(solved):
-    project, runs = solved
-    found = effects.read(project, runs, 'base', 'no_new_gas')
-    figures = {row['scenario']: row['cost'] for row in found['figures'].to_dicts()}
-    assert figures.keys() == {'one', 'other'} and figures['one'] < figures['other']
-    moved = {one['table']: one for one in found['moved']}
-    built = moved['primal.build']
-    warehouse = {(row['year'], row['generator']): row['value'] for row in rows(project, runs, 'base', 'build')}
-    after = {(row['year'], row['generator']): row['value'] for row in rows(project, runs, 'no_new_gas', 'build')}
-    apart = {at: abs(after[at] - warehouse[at]) for at in after}
-    most = max(apart, key=apart.get)
-    assert (built['at']['year'], built['at']['generator']) == most, 'where it differs most'
-    assert (built['before'], built['after']) == pytest.approx((warehouse[most], after[most]))
-    assert built['share'] == pytest.approx(sum(apart.values()) / max(sum(warehouse.values()), sum(after.values())))
-    assert [one['share'] for one in found['moved']] == sorted((one['share'] for one in found['moved']), reverse=True)
-
-
-def rows(project: Project, runs: Path, scenario: str, name: str) -> list[dict]:
-    from workbench import query
-
-    named = find(runs, scenario).run
-    return query(project, f"from primal.{name} where run = '{named}'", runs=runs).to_dicts()
-
-
-def test_a_run_compared_with_itself_moves_nothing(solved):
-    assert effects.read(*solved, 'base', 'base')['moved'] == []
-
-
-def test_a_run_without_an_answer_has_no_effect_to_tell(dispatch, tmp_path: Path):
-    project = dispatch({'project.yaml': 'levers: {demand: {default: 1.0}}\nfigures: bill',
-                        'views/bill.sql': 'select scenario, objective from scenarios join solves using (run)'})  # fmt: skip
-    for scenario in ('base', 'impossible'):
-        run(project, scenario, runs=tmp_path / 'runs')
-    assert effects.read(project, tmp_path / 'runs', 'base', 'impossible') == {'figures': None, 'moved': []}

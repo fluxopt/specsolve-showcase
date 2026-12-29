@@ -33,7 +33,8 @@ export function Tree({ find, done }: { find: string; done: () => void }) {
 }
 
 function Cases({ cases, all }: { cases: Case[]; all: boolean }) {
-  const { cases: ticked, setCases } = useWorkspace()
+  const { cases: ticked, setCases, known } = useWorkspace()
+  const answered = known.filter((one) => one.run?.status === 'optimal').map((one) => one.name)
   const [trying, setTrying] = useState(false)
   const filed = cases.filter((one) => one.filed)
   const tried = cases.filter((one) => !one.filed)
@@ -43,7 +44,8 @@ function Cases({ cases, all }: { cases: Case[]; all: boolean }) {
       <h2>
         Cases
         <span>
-          {ticked.length > 1 && <button onClick={() => setCases(ticked.slice(0, 1))}>Show one</button>}
+          {ticked.length > 1 && <button aria-label="Tick one case" onClick={() => setCases(ticked.slice(0, 1))}>One</button>}
+          {ticked.length < answered.length && <button aria-label="Tick every case" onClick={() => setCases(answered)}>All</button>}
           <button onClick={() => setTrying(true)}>Try levers</button>
         </span>
       </h2>

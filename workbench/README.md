@@ -17,7 +17,7 @@ uv run workbench check                              # hold everything to the spe
 uv run workbench run                                # every scenario
 uv run workbench run base --set solar_cost=0.7      # one, with a lever moved
 uv run workbench query headline                     # a view over the runs
-uv run workbench compare base cheap_solar           # what differs between two runs
+uv run workbench compare base cheap_solar           # what two runs ask differently, and what comes of it
 uv run workbench status                             # which scenarios a changed file has outdated
 ```
 
@@ -50,19 +50,23 @@ uv run --project workbench workbench serve --project workbench/projects/pathway
 It is then at <http://localhost:8000>. The cases and everything the model is made
 of are on the left. Tick two cases, and every chart compares them.
 
+- **Boards** are the dashboards of the project, and the page starts on the first of
+  them, the overview. It has the key figures of every case side by side. Then, for
+  each case, it says which levers and patches make it differ from the first, and which
+  quantities and prices that moves most. Each of these is a link to its chart.
+  *Add to board* puts a chart of yours on a board. Rename, move and remove tiles
+  there, then save.
 - **Explore** draws any input, decision, result or price of the spec, without SQL
   and without a file. Each of its dimensions is a chip: show it across the chart,
   in colours or in panels, put it together into one number, or look at one label
   at a time. A line under the chart says what was done to the numbers. Beside it
   are the entry's maths, what it is made from, and for an input the binding that
   made it.
-- **Boards** are the dashboards of the project. *Add to board* puts the chart you
-  are looking at on one. Rename, move and remove tiles there, then save.
 - **Review** puts what a change writes beside what it does: the files that differ
   from the last commit or from `main`, and for each scenario they touch, the
   results before and after. Two cases compare the same way.
-- **Model** is the spec as maths and as YAML, with a scenario's patches in it.
-- **SQL** is a query over every run, for what one entry cannot say.
+- **More** has the *Model*, which is the spec as maths and as YAML with a scenario's
+  patches in it, and *SQL*, a query over every run for what one entry cannot say.
 
 *Try levers* solves a scenario with its levers moved. The answer joins the cases,
 and can be kept as a scenario file. The address of the page has all that is on
@@ -177,6 +181,8 @@ tiles:
   in it, unless `over` says otherwise.
 - `view` is a query under `views/`, for what one entry cannot say. The tile names
   the columns to draw.
+- `summary` is a tile the page lays out on its own: `figures`, the key figures of each
+  scenario, or `differences`, what makes each of them differ from the first.
 - `mark` is `table`, `bar`, `grouped`, `line`, `area` or `cells`. `bar` stacks
   what `color` tells apart, and `grouped` puts it side by side.
 - `color` tells series apart, and `facet` repeats the chart per label. In
@@ -188,8 +194,13 @@ tiles:
   the order of its binding, and `colors` in `project.yaml` gives a label a colour
   of its own: `colors: {generator: {wind: blue}}`.
 
+A project has a dashboard `overview` before anybody writes one, with both summaries on
+it. Change it in the page, or write `dashboards/overview.yaml`, and it is yours.
+
 `figures: headline` in `project.yaml` names the view with the key figures, one row
-per scenario. The page puts them beside each case.
+per scenario. The page puts them beside each case. Without it, the figure is the
+objective. `reference: base` names the scenario that the others are held against. It
+comes first everywhere, and without it the first by name does.
 
 `check` finds a dashboard that names an entry, a view or a column there is none of. What a
 chart looks like is the page's affair, so another front end can draw the same
@@ -222,6 +233,22 @@ units: {hour: h, p: MW, weight: 1} # what a quantity is in, and what one label o
   choice is drawn as well, with a line that says why it is doubtful. Where the maths
   says nothing, nothing is put together until you choose.
 - **Never.** Scenarios are alternatives, and are not added up.
+
+### What makes the difference
+
+The overview, the review and `workbench compare` name what moves between two scenarios,
+and rank it.
+
+- Each entry is put together as above, and the years of a sweep are averaged. So the
+  number is the one its own chart has.
+- An entry is named at one label, such as `opex` of gas, where that label has nine tenths
+  of the change, or where changes cancel out. Otherwise it is named whole. A typical day
+  has a weight, so an entry is never named at one.
+- What moves most comes first. How far something moves is measured against the largest
+  entry in the same unit, so a trifle that doubles does not come before a large one that
+  gains a tenth. An entry without a unit in `project.yaml` is measured against itself.
+- A price of zero that becomes one is named too, and so is a constraint that only one of
+  the two has.
 
 ### Where a calculation goes
 
@@ -269,9 +296,10 @@ names a column the model no longer has is found before anything is solved.
 
 - the bindings return the rows the solve job in [`../src`](../src/showcase/scenarios.py)
   builds in Python, for its four scenarios, and the spec is the same;
-- 59 mistakes in a project folder are each named by their file, before a solve;
+- 63 mistakes in a project folder are each named by their file, before a solve;
 - what a tile puts together is what a plain loop over the archive's rows makes of it,
   for 240 tiles drawn at random over six kinds of entry;
+- what moves between two scenarios is the number that its own chart draws;
 - the same question is one run, and another question is another;
 - a query cannot write, read outside `runs/`, or reach the network;
 - the server remembers no answer beyond a change of the files or the runs behind it;
@@ -281,6 +309,7 @@ names a column the model no longer has is found before anything is solved.
 `npm run test`, in `page/`, drives the built page in a browser, over a copy of each
 project:
 
+- the page opens on what each case costs and why, and each number there opens as its chart;
 - levers are tried, compared and kept as a scenario; a chart goes on a new board,
   and the review shows the file; a changed scenario is beside what it was;
 - wherever a dimension is moved, every dimension is in one place, and the server
