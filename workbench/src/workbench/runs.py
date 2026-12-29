@@ -31,7 +31,11 @@ from mathspec.spec import Spec
 from specsolve.errors import SpecsolveError
 
 from workbench import bindings
+from workbench.memory import ASKING, Memory
 from workbench.project import PARSING, Case, Project, ProjectError, Settings, Solver, Value
+
+#: The run that answers a scenario, by the files that ask it.
+_NAMES = Memory(500)
 
 
 @dataclass(frozen=True)
@@ -122,6 +126,32 @@ def ask(project: Project, scenario: str, changes: Mapping[str, Value] | None = N
     )
 
 
+def named(project: Project, scenario: str) -> str:
+    """The run that would answer *scenario*, as `ask` names it, without its data and remembered.
+
+    Raises:
+        ProjectError: As `ask`.
+    """
+
+    def work() -> str | list[str]:
+        try:
+            return ask(project, scenario).name
+        except ProjectError as error:
+            return error.problems
+
+    shared = tuple(part for part in ASKING if part != 'scenarios')
+    about = (scenario, project.scenarios[scenario].model_dump_json())
+    name = _NAMES.recall(project.root, shared, about, work)
+    if isinstance(name, list):
+        raise ProjectError(*name)
+    return name
+
+
+def state(runs: Path) -> tuple[tuple[str, int], ...]:
+    """What tells ``runs/`` now from what it was before a run was added or asked again: each record, and when it was written."""
+    return tuple(sorted((file.name, file.stat().st_mtime_ns) for file in runs.glob('*.json')))
+
+
 def status(project: Project, runs: Path) -> list[dict[str, Any]]:
     """Every scenario, with the run that answered it last and whether that is still its question.
 
@@ -136,7 +166,7 @@ def status(project: Project, runs: Path) -> list[dict[str, Any]]:
         )
         row = {'scenario': scenario, 'run': last and last.run, 'status': last and last.status}
         try:
-            name = ask(project, scenario).name
+            name = named(project, scenario)
             row['state'] = 'unsolved' if last is None else 'current' if name == last.run else 'changed'
         except ProjectError as error:
             row |= {'state': 'refused', 'problems': error.problems}

@@ -321,8 +321,9 @@ this repository and it is not in specsolve.
 [`workbench/`](workbench/) is the next version of this showcase, and is growing
 beside it. It runs the same pathway from a project folder, where SQL files turn
 raw tables into the model's data, a scenario is a few lines of YAML, one query
-spans every run, and a dashboard is a file that a page in the browser draws. It
-has its own environment and a newer specsolve, and nothing above depends on it.
+spans every run, and a page in the browser explores the model, compares cases and
+keeps a chart as a few lines of a dashboard file. It has its own environment and a
+newer specsolve, and nothing above depends on it.
 
 ## What it is not
 

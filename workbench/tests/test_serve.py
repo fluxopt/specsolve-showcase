@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from workbench import run
+from workbench import dashboards, run
 from workbench.serve import create_app
 
 
@@ -66,15 +66,13 @@ def test_a_tile_is_drawn_and_kept_on_a_board(fresh):
     ).json()
     assert {row['scenario'] for row in again['rows']} == {'now'}
     board = {'digest': None, 'title': 'Mine', 'tiles': [{'tile': tile}]}
-    assert client.put('/api/dashboards/mine', json=board).status_code == 204
+    saved = client.put('/api/dashboards/mine', json=board).json()
     kept = client.get('/api/dashboards/mine').json()
     assert kept['tiles'][0]['rows'] == drawn['rows']
     refused = client.put('/api/dashboards/mine', json=board)
     assert refused.status_code == 422 and 'exists already' in refused.json()['problems'][0]
-    assert (
-        client.put('/api/dashboards/mine', json=board | {'digest': kept['digest'], 'title': 'My own'}).status_code
-        == 204
-    )
+    assert saved == {'digest': kept['digest']}, 'what the next change of the file is saved over'
+    assert client.put('/api/dashboards/mine', json=board | saved | {'title': 'My own'}).is_success
     assert client.get('/api/project').json()['dashboards']['mine'] == 'My own'
 
 
@@ -238,3 +236,25 @@ def test_the_solve_ends_with_the_server(fresh):
     client.__exit__(None, None, None)
     assert not [one for one in threading.enumerate() if one.name == 'workbench-solve'], 'no worker is left waiting'
     client.__enter__()
+
+
+def test_a_board_is_drawn_again_only_once_its_files_or_the_runs_change(fresh, monkeypatch):
+    client, root = fresh
+    drawn, read = [], dashboards.read
+    monkeypatch.setattr(dashboards, 'read', lambda *a, **k: drawn.append(a[1]) or read(*a, **k))
+
+    def cost(query: str = '') -> tuple[list[dict], int]:
+        before = len(drawn)
+        tiles = client.get(f'/api/dashboards/pathway{query}').json()['tiles']
+        return tiles[0]['rows'], len(drawn) - before
+
+    settled(client, client.post('/api/jobs', json={'scenario': 'base'}).json()['id'])
+    (first, times), again = cost(), cost()
+    assert (len(first), times, again) == (1, 1, (first, 0)), 'the second visit has the same rows, and draws nothing'
+    assert cost('?scenario=base') == (first, 1), 'another selection is another drawing'
+    settled(client, client.post('/api/jobs', json={'scenario': 'no_new_gas'}).json()['id'])
+    assert (len(cost()[0]), cost()[1]) == (2, 0), 'the new run is on the board at once'
+    view = root / 'views' / 'headline.sql'
+    view.write_text(view.read_text().replace('sum(', '2 * sum('))
+    rows, times = cost()
+    assert (times, rows[0]['cost'] / first[0]['cost']) == (1, pytest.approx(2)), 'and so is the edited view'

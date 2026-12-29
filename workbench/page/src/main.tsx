@@ -1,107 +1,147 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { StrictMode, useEffect, useRef } from 'react'
+import { StrictMode, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import { client, useCheck, useJobs, useProject, waiting } from './api'
-import { Compare } from './Compare'
-import { Dashboard } from './Dashboard'
+import '@fontsource-variable/instrument-sans'
+
+import { client, useChanges, useCheck, useJobs, waiting } from './api'
+import { Boards, Stale } from './Boards'
+import { Named } from './chart'
+import { Details, Explore } from './Explore'
 import { took } from './format'
 import { Model } from './Model'
 import { Problems } from './parts'
-import { link, useRoute, type Route } from './route'
-import { refresh, Scenarios } from './Scenarios'
+import { back, go, link, TABS, type Tab } from './place'
+import { Review } from './Review'
 import { Sql } from './Sql'
+import { SolveAll, Tree } from './Tree'
+import { useWorkspace, WorkspaceProvider } from './workspace'
 import './style.css'
 
+const PAGES: Record<Tab, () => React.ReactNode> = { explore: Explore, boards: Boards, review: Review, model: Model, sql: Sql }
+
 function App() {
-  const route = useRoute()
-  const { data: project } = useProject()
+  const { place, project } = useWorkspace()
+  const [find, setFind] = useState('')
+  const [open, setOpen] = useState(false)
+  const middle = useRef<HTMLElement>(null)
+  const { tab, name } = place
   useEffect(() => {
-    window.scrollTo(0, 0)
-  }, [route.page, route.name])
-  useEffect(() => {
-    document.title = [route.name || route.page, project?.name ?? 'workbench'].join(' · ')
-  }, [route.page, route.name, project?.name])
+    middle.current?.scrollTo(0, 0)
+    document.title = [TABS[tab], project.name].join(' · ')
+  }, [tab, name, project.name])
+  const Page = PAGES[tab]
+  const done = () => (setFind(''), setOpen(false))
   return (
-    <div className="app">
-      <Side route={route} />
-      <main>
-        <Checked />
-        <Page route={route} />
-      </main>
-    </div>
+    <Named value={project.colors}>
+      <Top find={find} setFind={(text) => (setFind(text), setOpen(text !== '' || open))} toggle={() => setOpen(!open)} open={open} done={done} />
+      <div className={tab === 'explore' ? 'app' : 'app plainly'}>
+        <aside id="left" className={open ? 'left open' : 'left'} aria-label="Cases and model">
+          <Tree find={find} done={done} />
+        </aside>
+        <main className="middle" ref={middle}>
+          <Tabs />
+          <Checked />
+          {(tab === 'explore' || tab === 'boards') && <Stale />}
+          <Page />
+        </main>
+        {tab === 'explore' && (
+          <aside className="right" aria-label="Details">
+            <Details />
+          </aside>
+        )}
+      </div>
+    </Named>
   )
 }
 
-function Page({ route }: { route: Route }) {
-  if (route.page === 'dashboards') return <Dashboard key={route.name} route={route} />
-  if (route.page === 'compare') return <Compare route={route} />
-  if (route.page === 'model') return <Model route={route} />
-  if (route.page === 'sql') return <Sql />
-  return <Scenarios />
+interface TopProps {
+  find: string
+  setFind: (text: string) => void
+  toggle: () => void
+  open: boolean
+  done: () => void
+}
+function Top({ find, setFind, toggle, open, done }: TopProps) {
+  const { project } = useWorkspace()
+  const { data: changes } = useChanges('HEAD')
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const focus = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        input.current?.focus()
+      }
+    }
+    document.addEventListener('keydown', focus)
+    return () => document.removeEventListener('keydown', focus)
+  }, [])
+  const keys = (event: React.KeyboardEvent) => {
+    if (event.key === 'Escape') done()
+    if (event.key === 'Enter') document.querySelector<HTMLElement>('#left a.item, #left button.item')?.click()
+  }
+  const files = changes?.files.length ?? 0
+  return (
+    <header className="top">
+      <button className="btn menu" aria-expanded={open} aria-controls="left" onClick={toggle}>
+        Browse
+      </button>
+      <strong>{project.name}</strong>
+      <input ref={input} type="search" className="find" placeholder="Search the model  Ctrl K" aria-label="Search the model" value={find} onChange={(event) => setFind(event.target.value)} onKeyDown={keys} />
+      <span className="grow" />
+      <Solving />
+      <SolveAll />
+      {files > 0 && (
+        <a className="btn count" href={link('review')}>
+          {files} {files === 1 ? 'file' : 'files'} changed
+        </a>
+      )}
+    </header>
+  )
 }
 
-function Side({ route }: { route: Route }) {
-  const { data: project } = useProject()
-  const at = (page: string, name = '') => (route.page === page && route.name === name ? 'page' : undefined)
+function Tabs() {
+  const { place, cases } = useWorkspace()
   return (
-    <nav className="side">
-      <strong>{project?.name ?? 'workbench'}</strong>
-      <a href={link('scenarios')} aria-current={at('scenarios')}>
-        Scenarios
-      </a>
-      {Object.entries(project?.dashboards ?? {}).map(([name, title]) => (
-        <a key={name} href={link('dashboards', name)} aria-current={at('dashboards', name)}>
+    <nav className="tabs" aria-label="Pages">
+      {Object.entries(TABS).map(([tab, title]) => (
+        <a key={tab} href={back(tab as Tab, cases)} aria-current={place.tab === tab ? 'page' : undefined}>
           {title}
         </a>
       ))}
-      <a href={link('compare')} aria-current={at('compare')}>
-        Compare
-      </a>
-      <a href={link('model')} aria-current={at('model')}>
-        Model
-      </a>
-      <a href={link('sql')} aria-current={at('sql')}>
-        SQL
-      </a>
-      <Under />
     </nav>
   )
 }
 
-/** The solve that is running, on every page, and the signal to read everything again once one ends. */
-function Under() {
+/** The solve that is under way, on every tab. */
+function Solving() {
   const { data: jobs = [] } = useJobs()
   const open = jobs.filter(waiting)
-  const before = useRef(0)
-  useEffect(() => {
-    if (open.length < before.current) refresh()
-    before.current = open.length
-  }, [open.length])
   const running = open.find((job) => job.state === 'running')
   if (!running) return null
   return (
-    <div className="under running" role="status">
-      solving {running.label}
-      <span className="muted small">
-        {took(running.started!, null)}
-        {open.length > 1 && `, ${open.length - 1} waiting`}
-      </span>
-    </div>
+    <span className="note solving" role="status">
+      <span className="busy" aria-hidden="true" />
+      Solving {running.label}, {took(running.started!, null)}
+      {open.length > 1 && `, ${open.length - 1} waiting`}
+    </span>
   )
 }
 
-/** What `workbench check` finds, on every page, because a run of a broken project is about something else. */
+/** What `workbench check` finds, on every tab, because a run of a broken project is about something else. */
 function Checked() {
   const { data } = useCheck()
   if (!data?.length) return null
   return <Problems error={data.map(({ problem, scenarios }) => problem + (scenarios.length ? ` (in ${scenarios.join(', ')})` : '')).join('\n')} />
 }
 
+if (!window.location.hash) go(link('explore'), true)
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={client}>
-      <App />
+      <WorkspaceProvider>
+        <App />
+      </WorkspaceProvider>
     </QueryClientProvider>
   </StrictMode>,
 )

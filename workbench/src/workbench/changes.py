@@ -10,11 +10,10 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from workbench.memory import ASKING
 from workbench.project import Project, ProjectError
-from workbench.runs import ask, every
+from workbench.runs import every, named
 
-#: The files that make a scenario's question. Any other one changes what is drawn, and no answer.
-ASKING = ('project.yaml', 'model.yaml', 'data/', 'bindings/', 'patches/', 'scenarios/')
 #: How many lines of one file's difference the page gets.
 LINES = 400
 
@@ -42,7 +41,7 @@ def read(project: Project, runs: Path, since: str = 'HEAD') -> dict[str, Any] | 
     left = _left(root)
     commit = left or head if since == 'main' else head
     files = _files(root, commit)
-    asking = any(file['path'].startswith(ASKING) for file in files)
+    asking = any(file['path'].split('/')[0] in ASKING for file in files)
     return {
         'commit': commit.strip()[:12],
         'branch': left is not None,
@@ -124,7 +123,7 @@ def _committed(root: Path, commit: str, folder: Path) -> Project | None:
 def _asked(project: Project, scenario: str) -> str | list[str]:
     """The run that would answer *scenario*, or the problems that keep it from being asked."""
     try:
-        return ask(project, scenario).name
+        return named(project, scenario)
     except ProjectError as error:
         return error.problems
 

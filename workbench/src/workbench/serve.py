@@ -1,8 +1,8 @@
 """The page's server: what the command line does, over HTTP.
 
-It holds nothing of its own but the queue. The project folder is read on every
-request, so an edited file shows at once, and runs are read from ``runs/``, so
-one solved on the command line is there too. It writes dashboards and new
+It holds nothing of its own but the queue, and what it has drawn for as long as
+the files behind it are the same. So an edited file shows at once, and a run that
+was solved on the command line is there too. It writes dashboards and new
 scenarios into the project, as `saving` does, and nothing else.
 """
 
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -29,6 +29,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from workbench import changes, dashboards, effects, entries, runs, saving, sql
 from workbench.check import check
 from workbench.jobs import Job, Queue
+from workbench.memory import DRAWING, Memory
 from workbench.project import Project, ProjectError, Scenario, Tile, Value
 from workbench.warehouse import SECONDS, Warehouse
 
@@ -74,7 +75,11 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
             them keeps a web page elsewhere from reaching a server on this
             machine under a name of its own.
     """
-    queue = Queue(root, folder)
+    queue, checks, drawings = Queue(root, folder), Memory(10), Memory(200)
+
+    def remembered(about: Any, work: Callable[[], Any]) -> Any:
+        """What *work* draws of the project and its runs, drawn again only once one of them has changed."""
+        return drawings.recall(root, DRAWING, (runs.state(folder), about), work)
 
     @asynccontextmanager
     async def life(_: FastAPI) -> AsyncIterator[None]:
@@ -104,7 +109,9 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
 
     @app.get('/api/check')
     def checked() -> list[dict[str, Any]]:
-        return [{'problem': problem, 'scenarios': some} for problem, some in check(Project(root)).items()]
+        found = Project(root)
+        problems = checks.recall(root, DRAWING, None, lambda: check(found))
+        return [{'problem': problem, 'scenarios': some} for problem, some in problems.items()]
 
     @app.get('/api/status')
     def status() -> list[dict[str, Any]]:
@@ -131,19 +138,26 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
 
     @app.get('/api/dashboards/{name}')
     def dashboard(name: str, request: Request) -> dict[str, Any]:
+        asked = request.query_params.multi_items()
         chosen = defaultdict(list)
-        for column, label in request.query_params.multi_items():
+        for column, label in asked:
             chosen[column].append(label)
-        found = dashboards.read(Project(root), name, chosen, runs=folder)
-        return found | {
-            'tiles': [_drawn(tile) for tile in found['tiles']],
-            'digest': saving.digest(Project(root), name),
-        }
 
-    @app.put('/api/dashboards/{name}', status_code=204)
-    def save_dashboard(name: str, board: saving.Board) -> None:
+        def work() -> dict[str, Any]:
+            found = dashboards.read(Project(root), name, chosen, runs=folder)
+            return found | {
+                'tiles': [_drawn(tile) for tile in found['tiles']],
+                'digest': saving.digest(Project(root), name),
+            }
+
+        return remembered(('dashboard', name, *asked), work)
+
+    @app.put('/api/dashboards/{name}')
+    def save_dashboard(name: str, board: saving.Board) -> dict[str, Any]:
+        project = Project(root)
         with saving.SAVING:
-            saving.dashboard(Project(root), name, board)
+            saving.dashboard(project, name, board)
+            return {'digest': saving.digest(project, name)}
 
     @app.put('/api/scenarios/{name}', status_code=204)
     def save_scenario(name: str, scenario: Scenario) -> None:
@@ -152,18 +166,24 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
 
     @app.post('/api/tile')
     def tile(asked: Draw) -> dict[str, Any]:
-        cases = asked.cases and {name: runs.find(folder, run) for name, run in asked.cases.items()}
-        return _drawn(dashboards.draw(Warehouse(Project(root), folder, cases), asked.tile))
+        def work() -> dict[str, Any]:
+            cases = asked.cases and {name: runs.find(folder, run) for name, run in asked.cases.items()}
+            return _drawn(dashboards.draw(Warehouse(Project(root), folder, cases), asked.tile))
+
+        return remembered(('tile', asked.model_dump_json()), work)
 
     @app.get('/api/entries')
     def model_entries() -> dict[str, Any]:
-        return entries.read(Project(root), folder)
+        return remembered('entries', lambda: entries.read(Project(root), folder))
 
     @app.get('/api/figures')
     def figures() -> dict[str, Any] | None:
-        found = Project(root)
-        rows = effects.figures(Warehouse(found, folder))
-        return None if rows is None else table(rows) | {'note': sql.note(found.views[found.settings.figures])}
+        def work() -> dict[str, Any] | None:
+            found = Project(root)
+            rows = effects.figures(Warehouse(found, folder))
+            return None if rows is None else table(rows) | {'note': sql.note(found.views[found.settings.figures])}
+
+        return remembered('figures', work)
 
     @app.post('/api/query')
     def query(asked: Select) -> dict[str, Any]:
@@ -177,19 +197,7 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
 
     @app.get('/api/compare')
     def compare(one: str, other: str) -> dict[str, Any]:
-        found = runs.compare(folder, one, other)
-        moved = {
-            name: None if rows is None else table(rows.head(ROWS)) | {'height': rows.height}
-            for name, rows in found['sources'].items()
-        }
-        effect = effects.read(Project(root), folder, one, other)
-        judged = effect['figures']
-        return found | {
-            'sources': moved,
-            'objective': table(found['objective']),
-            'figures': None if judged is None else table(judged),
-            'moved': [entry | {'at': _named(entry['at'])} for entry in effect['moved']],
-        }
+        return remembered(('compare', one, other), lambda: _compared(Project(root), folder, one, other))
 
     @app.get('/api/changes')
     def changed(since: Literal['HEAD', 'main'] = 'HEAD') -> dict[str, Any] | None:
@@ -209,6 +217,22 @@ def create_app(root: Path, folder: Path, hosts: list[str] | None = None) -> Fast
             return '<p>The page is not built. Run <code>npm ci && npm run build</code> in workbench/page.'
 
     return app
+
+
+def _compared(project: Project, folder: Path, one: str, other: str) -> dict[str, Any]:
+    found = runs.compare(folder, one, other)
+    moved = {
+        name: None if rows is None else table(rows.head(ROWS)) | {'height': rows.height}
+        for name, rows in found['sources'].items()
+    }
+    effect = effects.read(project, folder, one, other)
+    judged = effect['figures']
+    return found | {
+        'sources': moved,
+        'objective': table(found['objective']),
+        'figures': None if judged is None else table(judged),
+        'moved': [entry | {'at': _named(entry['at'])} for entry in effect['moved']],
+    }
 
 
 def _drawn(tile: dict[str, Any]) -> dict[str, Any]:

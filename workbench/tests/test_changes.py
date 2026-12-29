@@ -61,7 +61,7 @@ def test_a_lever_moved_reaches_its_scenario_alone(committed, tmp_path: Path):
 
 def test_what_only_draws_reaches_no_scenario(committed, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """And no binding runs to find that out, which would take a second."""
-    monkeypatch.setattr(changes, 'ask', None)
+    monkeypatch.setattr(changes, 'named', None)
     (committed / 'views' / 'headline.sql').write_text('select scenario from scenarios')
     found = changes.read(Project(committed), tmp_path / 'runs')
     assert ([file['path'] for file in found['files']], found['scenarios']) == (['views/headline.sql'], [])

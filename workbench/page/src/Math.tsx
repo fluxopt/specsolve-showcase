@@ -35,6 +35,18 @@ const markdown = new Marked({
   },
 })
 
+/** One line of maths, cut where it may break: the side it stands on is narrow, and what it holds for has its own line. */
+export function Tex({ source }: { source: string }) {
+  const lines = useMemo(() => source.split(' \\qquad ').map((line) => tex(`\\displaystyle ${line}`, false)), [source])
+  return (
+    <div className="math">
+      {lines.map((line) => (
+        <div key={line} dangerouslySetInnerHTML={{ __html: line }} />
+      ))}
+    </div>
+  )
+}
+
 export default function Math({ markdown: source }: { markdown: string }) {
   const body = useMemo(() => ({ __html: markdown.parse(source) as string }), [source])
   return <div className="math" dangerouslySetInnerHTML={body} />

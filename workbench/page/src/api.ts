@@ -21,6 +21,8 @@ export interface Project {
   scenarios: Record<string, { description: string; levers: Record<string, Value>; patches: string[] }>
   views: string[]
   dashboards: Record<string, string>
+  /** The colour a label is given by name, by dimension. */
+  colors: Record<string, Record<string, string>>
 }
 
 export interface Status {
@@ -49,19 +51,43 @@ export interface Job {
   ended: string | null
 }
 
-export type Mark = 'table' | 'bar' | 'line' | 'area' | 'cells'
+/** One entry of the spec, by the table a query finds its values in, as `primal.p`. */
+export interface Entry {
+  table: string
+  dims: string[]
+  description: string
+  tex: string | null
+  uses: string[]
+  file: string | null
+  text: string | null
+  scenarios: string[]
+}
+export interface Dimension {
+  name: string
+  kind: Kind
+  swept: boolean
+  description: string
+  labels: Cell[]
+}
+
+export type Mark = 'table' | 'bar' | 'grouped' | 'line' | 'area' | 'cells'
+/** A tile as a dashboard file has it: of a view by its columns, or of an entry, whose value is the number drawn. */
 export interface Tile {
   title: string
-  view: string
+  view: string | null
+  show: string | null
   mark: Mark
   x: string | null
   y: string | null
   color: string | null
   facet: string | null
+  at: Record<string, Cell | Cell[]>
+  over: Record<string, 'sum' | 'mean'>
   unit: string
   description: string
 }
 export type Labels = Record<string, Cell[]>
+export type Shown = Tile & ({ problem: string } | Table)
 export interface Filter {
   column: string
   pick: 'one' | 'many'
@@ -73,7 +99,24 @@ export interface Dashboard {
   description: string
   filters: Filter[]
   labels: Labels
-  tiles: (Tile & ({ problem: string } | Table))[]
+  tiles: Shown[]
+  /** What the file was when it was read, to say so when it is saved. */
+  digest: string
+}
+export interface Board {
+  digest: string | null
+  title: string
+  description: string
+  filters?: Record<string, 'one' | 'many'>
+  tiles: { was: number | null; tile: Tile }[]
+}
+
+export interface Moved {
+  table: string
+  share: number
+  at: Row
+  before: number
+  after: number
 }
 
 export interface Comparison {
@@ -82,13 +125,22 @@ export interface Comparison {
   spec: string[]
   sources: Record<string, (Table & { height: number }) | null>
   objective: Table
+  figures: Table | null
+  moved: Moved[]
 }
 export interface Model {
   markdown: string
   yaml: string
-  tables: Record<string, string[]>
-  inputs: { name: string; description: string; file: string | null; text: string | null }[]
 }
+
+export interface Changes {
+  commit: string
+  branch: boolean
+  files: { path: string; state: 'added' | 'changed' | 'removed'; diff: string[]; left: number }[]
+  scenarios: { scenario: string; state: 'added' | 'changed' | 'removed'; before: Asking | null; now: Asking | null }[]
+}
+/** The run that would answer a scenario, and whether it is there, or why there can be none. */
+export type Asking = { run: string; solved: boolean } | { problems: string[] }
 
 /** The problems a project folder or a query has, one per line, as the command line would print them. */
 export class Refused extends Error {}
@@ -106,8 +158,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   throw problems ? new Refused(problems.join('\n')) : new Error(`The server answered ${response.status}: ${text}`)
 }
 
-const post = (body: unknown): RequestInit => ({
-  method: 'POST',
+const post = (body: unknown, method = 'POST'): RequestInit => ({
+  method,
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify(body),
 })
@@ -132,10 +184,78 @@ export const useJobs = () =>
     refetchInterval: (query) => (query.state.data?.some(waiting) ? 500 : false),
   })
 
+export const useEntries = () =>
+  useQuery({ queryKey: ['entries'], queryFn: () => call<{ entries: Entry[]; dimensions: Dimension[] }>('entries') })
+export const useFigures = () => useQuery({ queryKey: ['figures'], queryFn: () => call<(Table & { note: string }) | null>('figures') })
+
+/** One tile over the runs, with *cases* naming the runs that `scenario` tells apart where it is not every scenario. */
+export const useTile = (tile: Tile | null, cases: Record<string, string> | null = null) =>
+  useQuery({
+    queryKey: ['tile', tile, cases],
+    queryFn: () => call<Shown & { labels: Labels }>('tile', post({ tile, cases })),
+    enabled: tile !== null,
+    placeholderData: keepPreviousData,
+  })
+
+export const useChanges = (since: 'HEAD' | 'main') =>
+  useQuery({ queryKey: ['changes', since], queryFn: () => call<Changes | null>(`changes?since=${since}`), staleTime: 20_000 })
+
+const dashboard = (name: string, chosen: URLSearchParams) => call<Dashboard>(`dashboards/${encodeURIComponent(name)}?${chosen}`)
+const FIELDS = ['title', 'view', 'show', 'mark', 'x', 'y', 'color', 'facet', 'at', 'over', 'unit', 'description'] as const
+/** A tile as a file has it, without the rows it came with. */
+export const bare = (tile: Tile) => Object.fromEntries(FIELDS.map((field) => [field, tile[field]])) as unknown as Tile
+
+/** Everything that a file or a finished solve may have changed is read again. */
+export const refresh = () => client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'jobs' })
+/** The same, done once what is *first* on screen is there. The rest asks every scenario again, which takes longer. */
+const reread = (first: string) => {
+  void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'jobs' && queryKey[0] !== first })
+  return client.invalidateQueries({ queryKey: [first] })
+}
+
+export const useSaveBoard = () =>
+  useMutation({ mutationFn: ({ name, board }: { name: string; board: Board }) => save(name, board), onSettled: () => reread('dashboard') })
+const save = (name: string, board: Board) => call<{ digest: string }>(`dashboards/${name}`, post(board, 'PUT'))
+
+/** What was changed on a board and is not in its file yet: the title, and each tile by its place in the file. */
+export interface Draft {
+  /** The file that the places are of. */
+  digest: string
+  title: string
+  tiles: { was: number; title: string }[]
+}
+/** The drafts of this visit, by board. They outlive a look at another tab. */
+export const drafts = new Map<string, Draft>()
+
+/** Put a tile on a board that is there, in place of the one *at* or after the last, as the file is now. A draft of the board stays one. */
+export const usePin = () =>
+  useMutation({
+    mutationFn: async ({ name, at, of }: { name: string; at: number | null; of: (board: Dashboard) => Tile }) => {
+      const board = await dashboard(name, new URLSearchParams())
+      const tiles = board.tiles.map((tile, was) => ({ was, tile: bare(tile) }) as Board['tiles'][number])
+      const tile = of(board)
+      if (at !== null && tiles[at]) tiles[at] = { was: at, tile }
+      else tiles.push({ was: null, tile })
+      const { digest } = await save(name, { digest: board.digest, title: board.title, description: board.description, tiles })
+      const draft = drafts.get(name)
+      if (draft?.digest !== board.digest) return
+      const added = tiles.length > board.tiles.length ? [{ was: tiles.length - 1, title: tile.title }] : []
+      drafts.set(name, { ...draft, digest, tiles: [...draft.tiles, ...added] })
+    },
+    onSettled: () => reread('dashboard'),
+  })
+
+export const useSaveScenario = () =>
+  useMutation({
+    mutationFn: ({ name, scenario }: { name: string; scenario: Project['scenarios'][string] }) => call<void>(`scenarios/${name}`, post(scenario, 'PUT')),
+    onSuccess: () => reread('project'),
+  })
+
 export const useDashboard = (name: string, chosen: URLSearchParams) =>
   useQuery({
     queryKey: ['dashboard', name, chosen.toString()],
-    queryFn: () => call<Dashboard>(`dashboards/${encodeURIComponent(name)}?${chosen}`),
+    queryFn: () => dashboard(name, chosen),
+    enabled: name !== '',
     placeholderData: (before, query) => (query?.queryKey[1] === name ? before : undefined),
   })
 
@@ -153,13 +273,6 @@ export const useModel = (scenario: string) =>
     queryFn: () => call<Model>(`model/${encodeURIComponent(scenario)}`),
     enabled: scenario !== '',
     placeholderData: keepPreviousData,
-  })
-
-export const useInput = (scenario: string, name: string) =>
-  useQuery({
-    queryKey: ['inputs', scenario, name],
-    queryFn: () => call<Table & { height: number }>(`inputs/${encodeURIComponent(scenario)}/${encodeURIComponent(name)}`),
-    enabled: name !== '',
   })
 
 export type Answer = Table & { more: boolean; problem: string | null; labels: Labels }

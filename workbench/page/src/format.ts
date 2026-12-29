@@ -10,6 +10,10 @@ const plain = new Intl.NumberFormat('en', { maximumFractionDigits: 3, signDispla
 /** A tick of an axis: in full under 10,000, and compact above. */
 export const tick = (value: number) => (Math.abs(value) < 10_000 ? plain : compactFormat).format(value)
 
+/** A key figure, and how far another is from it. */
+export const short = (value: number) => (Math.abs(value) >= 10_000 ? compactFormat.format(value) : quantity(value))
+export const change = (from: number, to: number) => (from === 0 || from === to ? '' : `${to > from ? '+' : '−'}${Math.abs((to / from - 1) * 100).toFixed(1)}%`)
+
 /** As many decimals as tell apart values of this size. */
 const digits = (size: number) => (size >= 1000 ? 0 : size >= 10 ? 2 : size >= 1 ? 3 : 4)
 

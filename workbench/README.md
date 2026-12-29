@@ -2,8 +2,9 @@
 
 Run a [specsolve](https://github.com/fluxopt/specsolve) model from a project
 folder: SQL turns raw tables into the model's data, a scenario is a few lines of
-YAML, every run is stored, and SQL queries all of them. A dashboard is a file in
-the same folder, and a page in the browser draws it.
+YAML, every run is stored, and SQL queries all of them. A page in the browser
+draws any part of the model, compares scenarios, and keeps a chart as a few lines
+of a dashboard file in the same folder.
 
 Each command below prints JSON with `--json`, so a script or an agent uses the
 same ones as a person.
@@ -46,22 +47,41 @@ npm --prefix workbench/page run build
 uv run --project workbench workbench serve --project workbench/projects/pathway
 ```
 
-It is then at <http://localhost:8000>, and has:
+It is then at <http://localhost:8000>. The cases and everything the model is made
+of are on the left. Tick two cases, and every chart compares them.
 
-- **Scenarios**: each file under `scenarios/`, whether its run is still current,
-  and a form that solves one with its levers moved;
-- **the dashboards** of the project;
-- **Compare**: two runs, by their levers, their spec, the rows of data that differ and their objectives;
-- **Model**: the spec as math and as YAML, and each input with the query behind it;
-- **SQL**: a query over every run, as a table or a chart, with the two files that would keep it on a dashboard.
+- **Explore** draws any input, decision, result or price of the spec, without SQL
+  and without a file. Each of its dimensions is a chip: drag it across the chart,
+  to colour, to one panel each, or hold it at one label, add it up or average it.
+  Beside the chart are the entry's maths, what it is made from, and for an input
+  the binding that made it.
+- **Boards** are the dashboards of the project. *Add to board* puts the chart you
+  are looking at on one. Rename, move and remove tiles there, then save.
+- **Review** puts what a change writes beside what it does: the files that differ
+  from the last commit or from `main`, and for each scenario they touch, the
+  results before and after. Two cases compare the same way.
+- **Model** is the spec as maths and as YAML, with a scenario's patches in it.
+- **SQL** is a query over every run, for what one entry cannot say.
 
-The server holds nothing but the queue of solves. It reads the project folder on
-every request, so an edited file shows at once, and it never writes to it. A
-solve is a `workbench run` in a process of its own, one at a time. To work on the
-page itself, run `npm run dev` in `page/` beside the server.
+*Try levers* solves a scenario with its levers moved. The answer joins the cases,
+and can be kept as a scenario file. The address of the page has all that is on
+screen, so a link shows somebody else the same view.
+
+The page writes two things, `dashboards/<name>.yaml` and new files under
+`scenarios/`, and nothing else in the project. They are the files a person would
+write: a dashboard keeps its comments, and its difference to the last commit is
+the change that was made. If somebody else has changed the file in the meantime,
+the page does not write over it. Data, bindings and the spec are edited as files.
+
+An edited file shows at once. What the server has drawn it remembers for as long
+as the project's files and the runs are as they were, so a second visit to a board
+is answered at once. A restart loses nothing but the queue of solves. A solve is a
+`workbench run` in a process of its own, one at a time. To work on the page itself,
+run `npm run dev` in `page/` beside the server.
 
 There are no users and no passwords. `serve` answers this machine alone unless
-`--host` says otherwise, and then everyone who can reach it can solve and query.
+`--host` says otherwise, and then everyone who can reach it can solve, query, and
+save dashboards and scenarios.
 
 ## The project folder
 
@@ -69,14 +89,14 @@ There are no users and no passwords. `serve` answers this machine alone unless
 solves, as a folder:
 
 ```text
-project.yaml       the levers, the sweep and the solver
+project.yaml       the levers, the sweep, the solver, the key figures and colours
 model.yaml         the spec, in mathspec's language
 data/              raw tables, csv or parquet
 bindings/          one query per name the spec declares
 scenarios/         levers and patches, by name
 patches/           changes to the spec
 views/             queries over the runs
-dashboards/        views as tables and charts
+dashboards/        entries of the spec, and views, as tables and charts
 runs/              what was solved, outside git
 ```
 
@@ -126,26 +146,38 @@ value is refused, and the page offers them as a list.
 
 ### Dashboards
 
-A dashboard names views, and which of their columns to draw:
+A tile shows an entry of the spec, or a view:
 
 ```yaml
-# dashboards/dispatch.yaml, in part
-title: Dispatch
-filters: {scenario: one, year: one}
+# dashboards/pathway.yaml, in part
+title: Pathway
+filters: {scenario: many}
 tiles:
-  - {title: Output, view: dispatch, mark: area, x: hour, y: mw, color: generator, facet: day, unit: MW}
+  - {title: Emissions, show: emissions, mark: line, x: year, color: scenario, unit: tonnes a year}
+  - {title: Cost over the pathway, view: headline, mark: bar, x: cost, y: scenario}
 ```
 
-- `mark` is `table`, `bar`, `line`, `area` or `cells`.
+- `show` takes a name as a query does: `p`, `emissions`, `dual.balance`. Its
+  number is what is drawn, so a tile does not name it. Every dimension it has is
+  on a channel, held by `at: {day: winter}`, or put together by `over: {hour: sum}`.
+  One that is nowhere is refused, by name.
+- `view` is a query under `views/`, for what one entry cannot say. The tile names
+  the columns to draw.
+- `mark` is `table`, `bar`, `grouped`, `line`, `area` or `cells`. `bar` stacks
+  what `color` tells apart, and `grouped` puts it side by side.
 - `color` tells series apart, and `facet` repeats the chart per label. In
   `cells`, `color` is the number.
 - A filter narrows every tile that has its column, to `one` label or to `many`.
 - Rows that no column tells apart are refused, because five scenarios stacked
   into one bar look like one that costs five times as much.
 - A label keeps its colour whatever a filter hides. A dimension's labels come in
-  the order of its binding.
+  the order of its binding, and `colors` in `project.yaml` gives a label a colour
+  of its own: `colors: {generator: {wind: blue}}`.
 
-`check` finds a dashboard that names a view or a column there is none of. What a
+`figures: headline` in `project.yaml` names the view with the key figures, one row
+per scenario. The page puts them beside each case.
+
+`check` finds a dashboard that names an entry, a view or a column there is none of. What a
 chart looks like is the page's affair, so another front end can draw the same
 files from the same server. Its endpoints are listed at `/docs`.
 
@@ -195,17 +227,25 @@ names a column the model no longer has is found before anything is solved.
 
 - the bindings return the rows the solve job in [`../src`](../src/showcase/scenarios.py)
   builds in Python, for its four scenarios, and the spec is the same;
-- 35 mistakes in a project folder are each named by their file, before a solve;
+- 47 mistakes in a project folder are each named by their file, before a solve;
 - the same question is one run, and another question is another;
 - a query cannot write, read outside `runs/`, or reach the network;
+- the server remembers no answer beyond a change of the files or the runs behind it;
 - requests at the same time do not read each other's answers, a cancelled solve
   leaves nothing behind, and a query that takes too long is stopped.
 
-`npm run test`, in `page/`, drives the built page in a browser: a lever is moved,
-solved, compared and drawn, and no page logs an error.
+`npm run test`, in `page/`, drives the built page in a browser, over a copy of the
+project in a repository of its own:
+
+- levers are tried, compared and kept as a scenario; a chart goes on a new board,
+  and the review shows the file; a changed scenario is beside what it was;
+- wherever a dimension is moved, every dimension is in one place, and the server
+  draws a sample of 120 of the charts that this leads to;
+- no page logs an error, or is wider than a phone.
 
 ## Not here yet
 
-Editing from the page, users, and an index for thousands of runs. Two processes
+Drafts of a change beside the project and agents that write them, users, and an
+index for thousands of runs. Two processes
 that solve at once are safe for different questions, and the last one to finish
 wins where they ask the same.

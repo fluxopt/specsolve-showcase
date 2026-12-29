@@ -1,7 +1,7 @@
-/** The small pieces every page is made of. */
-import { useState, type ReactNode } from 'react'
+/** The small pieces every part of the page is made of. */
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
-import type { Status } from './api'
+import type { Case } from './workspace'
 
 /** What went wrong, in the server's own words, one problem per line. */
 export function Problems({ error }: { error: unknown }) {
@@ -16,38 +16,53 @@ export function Problems({ error }: { error: unknown }) {
 }
 
 const TONES = { good: '✓', warning: '!', critical: '✕', quiet: '○' }
+type Tone = keyof typeof TONES
+
+/** Where a case stands, as a tone and the words for it. */
+export function standing({ job, status, run }: Case): [Tone, string] {
+  if (job?.state === 'running') return ['quiet', 'solving']
+  if (job?.state === 'queued') return ['quiet', 'waiting to be solved']
+  if (job?.state === 'failed') return ['critical', 'the solve failed']
+  if (status?.state === 'refused') return ['critical', 'cannot run']
+  if (status?.state === 'changed') return ['warning', 'changed since it was solved']
+  if (!run) return ['quiet', 'not solved yet']
+  return run.status === 'optimal' ? ['good', 'solved'] : ['critical', run.status]
+}
 
 /** A state as an icon and a word, so that colour is never the only sign of it. */
-export function Badge({ tone, children }: { tone: keyof typeof TONES; children: ReactNode }) {
+export function Badge({ of }: { of: Case }) {
+  const [tone, words] = standing(of)
   return (
     <span className={`badge ${tone}`}>
       <span className="icon" aria-hidden="true">
         {TONES[tone]}
       </span>
-      {children}
+      {words}
     </span>
   )
 }
 
-export function Ended({ status }: { status: string }) {
-  return <Badge tone={status === 'optimal' ? 'good' : 'critical'}>{status}</Badge>
-}
-
-export function Standing({ status }: { status: Status }) {
-  if (status.state === 'refused') return <Badge tone="critical">cannot run</Badge>
-  if (status.state === 'unsolved') return <Badge tone="quiet">not solved yet</Badge>
-  if (status.state === 'changed') return <Badge tone="warning">changed since it was solved</Badge>
-  return <Ended status={status.status ?? ''} />
+/** The icon alone, for a list, where a case that is solved needs none. */
+export function Mark({ of }: { of: Case }) {
+  const [tone, words] = standing(of)
+  if (tone === 'good') return null
+  return (
+    <span className={`badge ${tone}`} role="img" aria-label={words} title={words}>
+      <span className={of.job?.state === 'running' ? 'icon busy' : 'icon'} aria-hidden="true">
+        {TONES[tone]}
+      </span>
+    </span>
+  )
 }
 
 /** Text to take into a file, with a button that copies it. */
 export function Snippet({ file, text }: { file: string; text: string }) {
   const [copied, setCopied] = useState(false)
   return (
-    <div className="snippet">
-      <div className="snippet-head">
+    <div>
+      <div className="act">
         <code>{file}</code>
-        <button className="link" onClick={() => navigator.clipboard.writeText(text).then(() => setCopied(true))}>
+        <button className="plain" onClick={() => navigator.clipboard.writeText(text).then(() => setCopied(true))}>
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
@@ -56,14 +71,107 @@ export function Snippet({ file, text }: { file: string; text: string }) {
   )
 }
 
-export function Tabs<T extends string>({ of, on, pick, name }: { of: readonly T[]; on: T; pick: (one: T) => void; name: string }) {
+interface Segments<T extends string> {
+  of: readonly (readonly [T, string])[]
+  on: T
+  pick: (one: T) => void
+  name: string
+}
+export function Segment<T extends string>({ of, on, pick, name }: Segments<T>) {
   return (
-    <div className="segmented" role="group" aria-label={name}>
-      {of.map((one) => (
+    <div className="seg" role="group" aria-label={name}>
+      {of.map(([one, title]) => (
         <button key={one} aria-pressed={one === on} onClick={() => pick(one)}>
-          {one}
+          {title}
         </button>
       ))}
     </div>
+  )
+}
+
+/** One of a dimension's labels: a button each for a few, and a slider for more than fit beside each other. */
+export function Pick({ name, of, on, pick }: { name: string; of: string[]; on: string; pick: (one: string, sliding: boolean) => void }) {
+  const at = of.indexOf(on)
+  return (
+    <div className="pick">
+      <span className="note">{name}</span>
+      {of.length > 6 ? (
+        <>
+          <input type="range" aria-label={name} aria-valuetext={on} min={0} max={of.length - 1} value={at} onChange={(event) => pick(of[+event.target.value]!, true)} />
+          <b>{on}</b>
+        </>
+      ) : (
+        <Segment of={of.map((one) => [one, one] as const)} on={on} pick={(one) => pick(one, false)} name={name} />
+      )}
+    </div>
+  )
+}
+
+/** A button that opens a small panel under it. It closes on Escape, on a click elsewhere, and when *children* say so. */
+export function Menu({ button, className, title, name, children, ...drag }: MenuProps) {
+  const [open, setOpen] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!open) return
+    const box = opener.current!.getBoundingClientRect()
+    const pop = panel.current!
+    pop.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - pop.offsetWidth - 8))}px`
+    pop.style.top = `${box.bottom + pop.offsetHeight + 12 > window.innerHeight ? Math.max(8, box.top - pop.offsetHeight - 5) : box.bottom + 5}px`
+    pop.querySelector<HTMLElement>('button, input')?.focus()
+  }, [open])
+  useEffect(() => {
+    if (!open) return
+    const close = (event: Event) => {
+      if (event instanceof KeyboardEvent ? event.key === 'Escape' : !panel.current?.contains(event.target as Node) && !opener.current?.contains(event.target as Node)) {
+        setOpen(false)
+        if (event instanceof KeyboardEvent) opener.current?.focus()
+      }
+    }
+    document.addEventListener('keydown', close)
+    document.addEventListener('pointerdown', close)
+    return () => {
+      document.removeEventListener('keydown', close)
+      document.removeEventListener('pointerdown', close)
+    }
+  }, [open])
+  return (
+    <>
+      <button ref={opener} className={className} title={title} aria-label={name} aria-haspopup="true" aria-expanded={open} onClick={() => setOpen(!open)} {...drag}>
+        {button}
+      </button>
+      {open && (
+        <div className="pop" ref={panel}>
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </>
+  )
+}
+interface MenuProps extends Dragged {
+  button: ReactNode
+  className?: string
+  title?: string
+  name?: string
+  children: (close: () => void) => ReactNode
+}
+type Dragged = globalThis.Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, 'draggable' | 'onDragStart' | 'disabled'>
+
+/** A panel over the page. Escape and a click beside it close it. */
+export function Dialog({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => dialog.current?.showModal(), [])
+  return (
+    <dialog ref={dialog} aria-label={title} onClose={close} onClick={(event) => event.target === dialog.current && dialog.current.close()}>
+      <div className="inside">
+        <header className="head">
+          <h2>{title}</h2>
+          <button className="plain" onClick={() => dialog.current?.close()}>
+            Close
+          </button>
+        </header>
+        {children}
+      </div>
+    </dialog>
   )
 }
