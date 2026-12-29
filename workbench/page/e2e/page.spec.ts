@@ -125,6 +125,23 @@ test('an infeasible case says which constraints exclude a solution', async ({ pa
   await expect(page.getByRole('dialog')).toContainText('no_power')
 })
 
+test('a menu longer than the screen scrolls beside its button, and its last field stays in reach', async ({ page }) => {
+  const boards = Object.fromEntries(Array.from({ length: 60 }, (_, at) => [`board-${at}`, `Board ${at}`]))
+  await page.route('**/api/project', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), dashboards: boards } })
+  })
+  await page.goto('/#/explore?show=emissions')
+  const opener = page.getByRole('button', { name: 'Add to board' })
+  await opener.click()
+  await expect(page.getByLabel('Title of a new board')).toBeInViewport({ ratio: 1 })
+  const [button, menu] = [(await opener.boundingBox())!, (await page.locator('.pop').boundingBox())!]
+  expect(menu.y, 'it does not cover its button').toBeGreaterThanOrEqual(button.y + button.height)
+  expect(menu.y + menu.height, 'and ends on the screen').toBeLessThanOrEqual(page.viewportSize()!.height)
+  await page.getByRole('button', { name: 'Board 59', exact: true }).scrollIntoViewIfNeeded()
+  await expect(page.getByRole('button', { name: 'Board 59', exact: true })).toBeInViewport()
+})
+
 test('a chart goes on a new board, which is a file that the review shows', async ({ page }) => {
   await page.goto('/#/explore?show=emissions&mark=line&x=year&color=scenario&case=base&case=carbon_cap')
   await page.getByRole('button', { name: 'Add to board' }).click()

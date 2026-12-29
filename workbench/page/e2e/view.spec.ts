@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext } from '@playwright/test'
 
 import type { Dimension, Entry, How } from '../src/api'
 import { moment } from '../src/steps'
-import { arranged, asked, CHANNELS, closer, labels, marks, moved, ranged, settled, stepping, tileOf, viewIn, viewOf, type Scope, type View } from '../src/view'
+import { arranged, asked, CHANNELS, closer, labels, lasting, marks, moved, ranged, settled, stepping, tileOf, viewIn, viewOf, type Scope, type View } from '../src/view'
 import { params } from '../src/place'
 
 /** The same numbers on every run, so that a failure can be repeated. */
@@ -15,7 +15,7 @@ function random(seed: number) {
 
 /** Where *dim* is in *view*, of all the places there are. */
 const placesOf = (view: View, dim: string) => {
-  const drawn = CHANNELS.filter((one) => view[one] === dim)
+  const drawn = [...CHANNELS.filter((one) => view[one] === dim), ...view.sorted.filter((one) => one === dim).map(() => 'x')]
   return [...drawn, ...(dim in view.at ? ['at'] : []), ...(dim in view.over && !drawn.length ? ['over'] : [])]
 }
 const HOWS: How[] = ['sum', 'mean', 'max', 'min']
@@ -62,14 +62,15 @@ async function wander(request: APIRequestContext): Promise<{ wrong: string[]; ti
         const place = together ? 'over' : to
         const others = known.some((other) => other !== dim && !(other in before.over))
         if (others && placesOf(view, dim)[0] !== place) wrong.push(`${dim} did not go to ${to} from ${JSON.stringify(before)}`)
-        view = settled({ ...view, mark: one([view.mark, ...marks(view, scope)]) }, scope)
+        const mark = one([view.mark, ...marks(view, scope)])
+        view = settled(mark === 'duration' ? lasting(view, scope) : { ...view, mark }, scope)
         look()
       }
       const some = [null, 'scenario', 'nonsense', ...Object.keys(dims)]
       const any = () => ({ [one(Object.keys(dims))]: one(['2045', 'winter', 'gas', 'nonsense']) })
       for (let step = 0; step < 30; step++) {
-        const [mark, how] = [one([null, 'area', 'line', 'bar', 'cells', 'table'] as const), one(HOWS)]
-        view = settled({ show: entry.table, mark, x: one(some), color: one(some), facet: one(some), at: { ...any(), ...any() }, over: { [one(Object.keys(dims))]: how }, every: { [one(['hour', 'day', 'year'])]: one(['1', '2', '6', 'day', '5']) } }, scope)
+        const [mark, how] = [one([null, 'area', 'line', 'duration', 'bar', 'cells', 'table'] as const), one(HOWS)]
+        view = settled({ show: entry.table, mark, x: one(some), color: one(some), facet: one(some), sorted: [one(Object.keys(dims)), one(Object.keys(dims))], at: { ...any(), ...any() }, over: { [one(Object.keys(dims))]: how }, every: { [one(['hour', 'day', 'year'])]: one(['1', '2', '6', 'day', '5']) } }, scope)
         look()
       }
     }
@@ -104,7 +105,7 @@ const entryOf = (table: string, dims: string[], how: How | null = 'sum') =>
 const P: Scope = { entry: entryOf('primal.p', ['year', 'hour', 'generator']), dims: DIMS, cases: ['base', 'other'], keep: {}, range: {} }
 
 test('a quantity is first drawn over its longest scale, stacked by technology, a panel a case', () => {
-  expect(arranged(P)).toEqual({ show: 'primal.p', mark: 'area', x: 'hour', color: 'generator', facet: 'scenario', at: { year: '2045' }, over: {}, every: {} })
+  expect(arranged(P)).toEqual({ show: 'primal.p', mark: 'area', x: 'hour', color: 'generator', facet: 'scenario', sorted: [], at: { year: '2045' }, over: {}, every: {} })
 })
 
 test('a price is first drawn with a line a case', () => {
@@ -134,7 +135,7 @@ test('cases side by side are never stacked, because they do not add up', () => {
 test('a view comes back from its address, and from the tile that a board has of it', () => {
   const kept = { keep: { generator: ['wind', 'gas'] }, range: { hour: ['6', '17'] as [string, string] } }
   const stepped = settled({ ...arranged(P), every: { hour: '6' }, over: { hour: 'max' } }, P)
-  for (const change of [arranged(P), moved(arranged(P), 'hour', 'sum', P), settled({ ...arranged(P), mark: 'cells' }, P), stepped]) {
+  for (const change of [arranged(P), moved(arranged(P), 'hour', 'sum', P), settled({ ...arranged(P), mark: 'cells' }, P), settled(lasting({ ...arranged(P), sorted: [] }, P), P), stepped]) {
     const back = viewIn(params(asked(change, kept, P.cases)))
     expect(back).toEqual({ view: change, kept })
     const scope = { ...P, ...kept }
@@ -184,6 +185,41 @@ for (const [step, first, last, from, to] of [
     expect(kept.range).toEqual({ snapshot: [from, to] })
     expect(next.every, 'the finest that fits the part').toEqual({})
   })
+
+const DAYS: Scope = {
+  ...P,
+  entry: entryOf('dual.balance', ['year', 'day', 'hour'], 'mean'),
+  dims: { ...DIMS, day: { name: 'day', kind: 'text', swept: false, description: '', labels: ['winter', 'spring', 'summer'], stands: 'weight' } },
+}
+test('a duration curve is of all the time there is, and of one solve', () => {
+  const view = settled(lasting(arranged(DAYS), DAYS), DAYS)
+  expect([view.x, view.sorted, view.at], 'the days were held, and are sorted with their hours').toEqual(['hour', ['day'], { year: '2045' }])
+  expect(tileOf(view, DAYS)).toMatchObject({ mark: 'line', duration: ['hour', 'day'], x: null, color: 'scenario', every: {} })
+  const panels = settled({ ...arranged(DAYS), x: 'hour', color: 'day', facet: 'scenario' }, DAYS)
+  expect(settled(lasting(panels, DAYS), DAYS), 'and so are the days that had a line each').toMatchObject({ sorted: ['day'], color: null, facet: 'scenario' })
+  const averaged = moved(arranged(DAYS), 'day', 'mean', DAYS)
+  expect(settled(lasting(averaged, DAYS), DAYS), 'but not where they were put together').toMatchObject({ sorted: [], over: { day: 'mean' } })
+  const line = settled({ ...view, mark: 'line' }, DAYS)
+  expect([line.sorted, line.at], 'as a line it has one day at a time again').toEqual([[], { year: '2045', day: 'winter' }])
+})
+
+test('a dimension is put beside what is sorted, or taken out of it', () => {
+  const start = settled(lasting(arranged(DAYS), DAYS), DAYS)
+  const coloured = moved(start, 'day', 'color', DAYS)
+  expect([coloured.sorted, coloured.x, coloured.color]).toEqual([[], 'hour', 'day'])
+  expect(moved(coloured, 'day', 'x', DAYS).sorted, 'and back').toEqual(['day'])
+  const alone = moved(start, 'hour', 'mean', DAYS)
+  expect([alone.x, alone.sorted, alone.over], 'the days are left to be sorted').toEqual(['day', [], { hour: 'mean' }])
+})
+
+test('what does not last is not sorted', () => {
+  expect(marks(arranged(YEAR), YEAR)).toContain('duration')
+  const across = settled({ ...arranged(YEAR), x: 'bus', color: null }, YEAR)
+  expect(marks(across, YEAR), 'a region is no stretch of time').not.toContain('duration')
+  expect(marks(settled({ ...arranged(P), x: 'year' }, P), P), 'and no more is a solve').not.toContain('duration')
+  const long = settled({ ...lasting(arranged(YEAR), YEAR), sorted: ['bus'] }, YEAR)
+  expect([long.sorted, every(long, YEAR)], 'a long scale is sorted hour by hour, and not in steps').toEqual([[], {}])
+})
 
 test('a range that is all of it is none', () => {
   expect(ranged(YEAR, 'snapshot', '2030-01-01', '2030-12-31').range).toEqual({})

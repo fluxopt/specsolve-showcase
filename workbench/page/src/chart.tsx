@@ -11,6 +11,8 @@ import {
   ruleX,
   ruleY,
   text,
+  type ChartCurve,
+  type ChartFocusStrategy,
   type ChartPoint,
   type ChartValue,
   type ConfiguredColorScaleLike,
@@ -88,10 +90,36 @@ interface Frame {
   kinds: Cell[]
   /** The colour of one of them, by its place among all there are. */
   colour: (kind: string) => string
+  /** What the length of a duration curve is in, or the dimensions whose labels it counts. */
+  lasting: string
 }
 
 /** *tile* with every channel named: the value of an entry is the height of its chart, or the colour of its cells. */
-const drawn = (tile: Tile): Tile => (tile.show === null ? tile : tile.mark === 'cells' ? { ...tile, color: 'value' } : { ...tile, y: 'value' })
+const drawn = (tile: Tile): Tile =>
+  tile.show === null ? tile
+  : tile.mark === 'cells' ? { ...tile, color: 'value' }
+  : { ...tile, y: 'value', x: tile.duration ? 'duration' : tile.x } // prettier-ignore
+
+/** A line that goes up or down at one place, and is level up to the next: a number holds for as long as it lasts. */
+const LEVEL: ChartCurve = { line: (points) => points.map(([x, y], at) => (at === 0 ? `M${x},${y}` : `V${y}H${x}`)).join(''), area: () => '' }
+
+/**
+ * Of each curve the number that holds at the pointer: that of the first point which is no shorter. The shortest is first,
+ * because the chart says the same until the first of them is another, and that is the one that the pointer passes next.
+ */
+const holding: ChartFocusStrategy<Row, number, number> = {
+  resolve: (points, { x }) => {
+    const last = points.reduce((most, point) => Math.max(most, point.x), 0)
+    return heldAt(points, Math.min(x, last)).toSorted((a, b) => a.x - b.x)
+  },
+  group: (points, { point }) => [point, ...heldAt(points, point.x).filter((one) => one.group !== point.group)],
+  navigation: (points) => points.filter((point) => point.xValue > 0).toSorted((a, b) => a.x - b.x),
+}
+function heldAt(points: readonly ChartPoint<Row, number, number>[], x: number) {
+  const held = new Map<Point['group'], ChartPoint<Row, number, number>>()
+  for (const point of points) if (point.xValue > 0 && point.x >= x && point.x < (held.get(point.group)?.x ?? Infinity)) held.set(point.group, point)
+  return [...held.values()]
+}
 
 const isBar = (tile: Tile) => tile.mark === 'bar' || tile.mark === 'grouped'
 
@@ -112,7 +140,7 @@ function ends({ axis }: Tile, low: number, high: number): [number, number] {
   return [from ?? (to === null || low < to ? low : to - Math.abs(to || 1)), to ?? (from === null || high > from ? high : from + Math.abs(from || 1))]
 }
 
-function framed(tile: Tile, columns: Table['columns'], every: Row[], labels: Labels, named: Record<string, string> | undefined): { frame: Frame; rows: Row[] } {
+function framed(tile: Tile, { columns, lasting }: Dated, every: Row[], labels: Labels, named: Record<string, string> | undefined): { frame: Frame; rows: Row[] } {
   const sideways = isBar(tile) && columns[tile.y!] !== 'number'
   const value = measure(tile, columns)
   const along = sideways ? tile.y! : tile.x!
@@ -147,6 +175,7 @@ function framed(tile: Tile, columns: Table['columns'], every: Row[], labels: Lab
     beyond: [...totals.values()].filter((amount) => amount < low - noise || amount > high + noise).length,
     kinds: coloured ? ordered(rows, tile.color!, labels) : [],
     colour: coloured ? painted(kinds, named) : () => paint('blue'),
+    lasting: lasting || (tile.duration ?? []).join(' × '),
   }
   return { frame, rows }
 }
@@ -172,13 +201,16 @@ function define(frame: Frame, rows: Row[], plot: Plot) {
   const side = tile.mark === 'grouped' ? { layout: group({ scale: scaleBand<string>().domain(names).padding(0.06) }) } : {}
   const round = (stack: boolean) => ({ end: 4, ...(stack && { stack: 'outer' as const }) })
 
+  const titled = (shown: Row[]) => {
+    if (tile.duration) return `for ${tick(Math.min(...shown.map((row) => row.duration as number)))} ${frame.lasting}, at least`
+    return tile.mark === 'cells' ? `${heading(tile.x!, shown[0]!, tile)}, ${heading(tile.y!, shown[0]!, tile)}` : heading(along, shown[0]!, tile)
+  }
   const content = (points: readonly Point[]) => {
     const shown = [...new Set(points.map((point) => point.datum))]
-    const first = shown[0]!
     const said = (some: number) => `${quantity(some + 0)} ${tile.unit}`.trimEnd()
     const together = stacked && shown.length > 1 ? [{ label: 'together', value: said(shown.reduce((sum, row) => sum + amount(row), 0)) }] : []
     return {
-      title: tile.mark === 'cells' ? `${heading(tile.x!, first, tile)}, ${heading(tile.y!, first, tile)}` : heading(along, first, tile),
+      title: titled(shown),
       rows: [
         ...shown.map((datum) => ({
           label: tile.mark === 'cells' || tile.color === null ? called : label(datum[tile.color], tile.every[tile.color]),
@@ -257,6 +289,12 @@ function define(frame: Frame, rows: Row[], plot: Plot) {
   const probe = { id: 'plot', resolve: ({ chart }: { chart: Plot }) => ((plot.x = chart.x), (plot.width = chart.width), {}) }
   const rest = { focus: 'group-x', maxFocusDistance: Number.POSITIVE_INFINITY, controls: [probe], ...common } as const
   const guides = [ruleY([0], baseline), crosshair({ x: { label: false }, y: false })]
+  if (tile.duration) {
+    const starts = rows.filter((row, at) => at === 0 || series(row) !== series(rows[at - 1]!)).map((row) => ({ ...row, duration: 0 }))
+    const curves = lineY([...starts, ...rows], { x: (row) => row.duration as number, y: amount, color: series, z: series, key, strokeWidth: 2, curve: LEVEL })
+    const x = { scale: scaleLinear, axis: { label: frame.lasting, ticks: { spacing: 70, format: tick } } }
+    return defineChart({ marks: [curves, ...guides], scales: { x, y }, ...rest, focus: holding })
+  }
   if (columns[along] === 'time')
     return defineChart({ marks: [...lines((row) => time(row[along])), ...guides], scales: { x: { scale: scaleUtc, axis: { ticks: { spacing: 60 } } }, y }, ...rest })
   if (columns[along] === 'number') {
@@ -287,9 +325,12 @@ interface Plot {
   width: number
 }
 
+/** Rows, and what the length of a duration curve is in. */
+type Dated = Table & { lasting?: string }
+
 interface Charted {
   tile: Tile
-  table: Table
+  table: Dated
   labels: Labels
   height?: number
   /** Whether it takes the height that its box has, and how low the box may be: as it *wants* to be, or the *least* that can be read. */
@@ -306,7 +347,7 @@ export function TileChart({ tile: given, table, labels, height: tall, fills, pic
   const drawing = useMemo(() => {
     const tile = drawn(given)
     const finite = table.rows.filter((row) => typeof row[measure(tile, table.columns)] === 'number')
-    const { frame, rows } = framed(tile, table.columns, finite, labels, named[tile.color ?? ''])
+    const { frame, rows } = framed(tile, table, finite, labels, named[tile.color ?? ''])
     const sorted = sort(rows, frame)
     const panels = tile.facet === null ? [null] : ordered(rows, tile.facet, labels)
     return {
@@ -379,7 +420,7 @@ function Panels({ frame, count, tall, fills, children }: Paneled) {
 function Zoom({ frame: { steps, columns, along, tile }, plot, zoom, children }: { frame: Frame; plot: Plot; zoom?: Charted['zoom']; children: React.ReactNode }) {
   const [drag, setDrag] = useState<[number, number] | null>(null)
   const box = useRef<HTMLDivElement>(null)
-  if (!zoom || !['line', 'area'].includes(tile.mark) || columns[along] === 'text' || steps.length < 3) return children
+  if (!zoom || tile.duration || !['line', 'area'].includes(tile.mark) || columns[along] === 'text' || steps.length < 3) return children
   const at = (event: PointerEvent) => Math.min(Math.max(event.clientX - box.current!.getBoundingClientRect().left, plot.x), plot.x + plot.width)
   const place = (one: Cell) => (columns[along] === 'time' ? moment(one) : Number(one))
   const [first, last] = [place(steps[0]!), place(steps.at(-1)!)]

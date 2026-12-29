@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import PATHWAY
+from conftest import DISPATCH, PATHWAY
 
 from workbench import Project
 from workbench.cli import main
@@ -105,7 +105,16 @@ def test_a_single_solve_with_dates_and_a_relation_has_no_problem(dispatch, capsy
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: headline, place: {height: 0}}]'}, 'tiles.0.place.height: Input should be greater than or equal to 1', id='tile: no height'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, summary: totals}]'}, "tiles.0.summary: Input should be 'figures' or 'differences'", id='tile: no such summary'),
         pytest.param({'project.yaml': SETTINGS + 'reference: today'}, 'project.yaml: reference: scenarios/today.yaml does not exist', id='reference: no such scenario'),
-        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: capacity, at: {year: 2030}}]'}, "tiles.0: 'at', 'range', 'every' and 'over' go with 'show'", id='tile: a view held at a label'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: capacity, at: {year: 2030}}]'}, "tiles.0: 'at', 'range', 'every', 'over' and 'duration' go with 'show'", id='tile: a view held at a label'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: capacity, mark: line, y: capacity, duration: [year]}]'}, "tiles.0: 'at', 'range', 'every', 'over' and 'duration' go with 'show'", id='tile: a duration curve of a view'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: bar, duration: [hour]}]'}, "tiles.0: 'duration' is drawn as a line, so 'mark' is 'line' and not 'bar'", id='tile: a duration curve of bars'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, x: hour, duration: [hour]}]'}, 'tiles.0: how long a number lasts is drawn as x, so leave x out', id='tile: a duration curve with an x'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, color: day, duration: [hour, day]}]'}, "tiles.0: 'day' is sorted along 'duration', so it is on no channel and not in 'over'", id='tile: a duration curve with one of its own dimensions in colour'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, duration: [hour, scenario]}]'}, 'tiles.0: scenarios are alternatives, so none lasts longer than another', id='tile: scenarios sorted'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, duration: [hour], over: {scenario: mean}}]'}, "tiles.0: a duration curve is of one scenario. Name 'scenario' as color or facet, or hold it with 'at'", id='tile: a duration curve of all scenarios together'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\nfilters: {scenario: one}\ntiles: [{title: T, show: load, mark: line, color: year, duration: [time]}]'}, "tiles.0: duration: load has no dimension 'time'", id='tile: a duration curve over nothing'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\nfilters: {scenario: one, year: one}\ntiles: [{title: T, show: p, mark: line, color: day, duration: [hour, generator]}]'}, "tiles.0: duration: the labels of 'generator' are names, and nothing says how long one lasts. Say so with 'weights' in project.yaml, or put it together with 'over'", id='tile: a duration of names'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: load, mark: line, duration: [hour], every: {hour: 6}}]'}, "tiles.0: 'every' cuts 'hour' into steps to draw, so name it as x, y, color or facet", id='tile: a duration of steps'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, y: value}]'}, "tiles.0: the value of 'p' is drawn as y, so leave y out", id='tile: an entry with its value named'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, every: {hour: day}}]'}, "tiles.0: every: 'hour' is a number and no time. Say how many go together, as {hour: 24}", id='tile: steps of time of a number'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, every: {day: 2}}]'}, "tiles.0: 'every' cuts 'day' into steps to draw, so name it as x, y, color or facet", id='tile: steps of what is not drawn'),
@@ -155,3 +164,11 @@ def test_a_check_writes_nothing(pathway, capsys):
 def test_a_folder_without_a_project_file_is_refused(tmp_path: Path):
     with pytest.raises(SystemExit, match=r'has no project\.yaml'):
         main(['check', '--project', str(tmp_path)])
+
+
+def test_a_dimension_called_duration_keeps_its_name_to_itself(dispatch, capsys):
+    files = {name.replace('unit', 'duration'): text.replace('unit', 'duration') for name, text in DISPATCH.items()}
+    files |= {name: None for name in DISPATCH if 'unit' in name}
+    curve = 'title: M\nfilters: {scenario: one}\ntiles: [{title: T, show: p, mark: line, duration: [time], color: duration}]'
+    project = dispatch(files | {'dashboards/mine.yaml': curve})
+    assert "p has a dimension 'duration' of its own" in str(checked(project, capsys))

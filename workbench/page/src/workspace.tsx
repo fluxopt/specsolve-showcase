@@ -99,7 +99,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setKept: (kept, next = view) => show(next, kept),
     setView: (next, quietly) => show(next, wants.kept, chosen, quietly),
     to: (table, some = chosen) =>
-      link('explore', '', asked({ show: table, mark: null, x: null, color: null, facet: null, at: view?.at ?? {}, over: {}, every: {} }, wants.kept, some)),
+      link('explore', '', asked({ show: table, mark: null, x: null, color: null, facet: null, sorted: [], at: view?.at ?? {}, over: {}, every: {} }, wants.kept, some)),
     await: (label) => void awaited.current.add(label),
   } // prettier-ignore
   return <Context value={workspace}>{children}</Context>

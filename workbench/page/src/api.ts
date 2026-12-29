@@ -105,6 +105,8 @@ export interface Tile {
   range: Record<string, [Cell, Cell]>
   every: Record<string, string | number>
   over: Record<string, How>
+  /** The dimensions whose numbers a duration curve sorts, over how long each lasts. */
+  duration: string[] | null
   /** Where the axis of the number starts and ends, or the colours of cells, with `null` for an end that the rows decide. */
   axis: [number | null, number | null] | null
   /** `size` puts the names of bars and cells from the largest to the smallest. */
@@ -114,8 +116,8 @@ export interface Tile {
   place: Place
 }
 export type Labels = Record<string, Cell[]>
-/** A tile with its rows and, of an entry, what was done to its numbers, what there is to mind in them, and what they are in. */
-export type Shown = Tile & ({ problem: string } | (Table & { said?: string; mind?: string[]; measured?: string }))
+/** A tile with its rows and, of an entry, what was done to its numbers, what there is to mind in them, what they are in, and what the length of a duration curve is in. */
+export type Shown = Tile & ({ problem: string } | (Table & { said?: string; mind?: string[]; measured?: string; lasting?: string }))
 export interface Filter {
   column: string
   pick: 'one' | 'many'

@@ -10,7 +10,8 @@ that and a true total are the model's to say, and are done here once:
 - a row that the data of a parameter leaves out can be a number to the model.
 
 What is added up is added up first, then a mean is taken, then the highest and
-the lowest: the peak of a sum, and not the sum of the peaks.
+the lowest: the peak of a sum, and not the sum of the peaks. A duration curve
+sorts what that comes to.
 """
 
 from __future__ import annotations
@@ -31,6 +32,12 @@ from workbench.warehouse import SECONDS, Warehouse
 #: Every way to put labels together, in the order they are done, and the words for each.
 HOWS = {'sum': 'added up', 'mean': 'the average', 'max': 'the highest', 'min': 'the lowest'}
 
+#: Into how many parts a duration curve is cut, across and up. Of the points in one of them, a chart shows the last.
+FINE = 400
+
+#: How far apart two numbers of a chart are, beside its largest, for a solver to have meant one and the same.
+SAME = 1e-9
+
 
 @dataclass(frozen=True)
 class Drawn:
@@ -41,12 +48,14 @@ class Drawn:
         said: What was done to the numbers, in a sentence or two.
         mind: What a reader has to know to read them right.
         unit: What the numbers are in, or ``''`` where project.yaml does not say enough to know.
+        lasting: What the ``duration`` of a duration curve is in, or ``''`` where it counts labels.
     """
 
     rows: pl.DataFrame
     said: str
     mind: list[str]
     unit: str
+    lasting: str
 
 
 def draw(warehouse: Warehouse, tile: Tile, kept: Mapping[str, Sequence[Any]], limit: int | None) -> Drawn:
@@ -75,7 +84,8 @@ class _Entry:
         self.dims = [dim for dim in warehouse.columns(self.table) if dim not in ('run', 'value')]
         asked = ('scenario', *self.dims)
         self.shown = [dim for dim in asked if dim in (tile.x, tile.y, tile.color, tile.facet)]
-        self.moving = [dim for dim in asked if dim in self.shown or dim in self.how]
+        self.lasting = tile.duration or []
+        self.moving = [dim for dim in asked if dim in (*self.shown, *self.how, *self.lasting)]
         cases = warehouse.query(f'select scenario, run from scenarios{self._where(["scenario"])}')
         self.cases = dict(cases['run'].value_counts().iter_rows())
         self.natures = [warehouse.nature(run) for run in self.cases]
@@ -90,10 +100,10 @@ class _Entry:
         """The parameter that each label of a dimension counts by, where the entry's own maths has not counted by it."""
         named = {by for one in self.natures for by in one.uses.get(self.table, ())}
         found = self.warehouse.project.settings.weights.items()
-        weights = {dim: by for dim, by in found if dim in self.dims and by not in named}
-        for dim, by in weights.items():
-            self._refuse_gaps(dim, by)
-        return weights
+        for dim, by in found:
+            if dim in self.dims and (by not in named or dim in self.lasting):
+                self._refuse_gaps(dim, by)
+        return {dim: by for dim, by in found if dim in self.dims and by not in named}
 
     def drawn(self, limit: int | None) -> Drawn:
         columns = [dim for dim in self.dims if dim == self.slices and dim not in self.moving]
@@ -106,11 +116,54 @@ class _Entry:
             if how == 'mean':
                 mind += self._left_out(text, columns)
             text, columns = self._level(text, columns, how, now)
-        rows = self.warehouse.query(
-            f'select {_list([*self.shown, "value"])} from ({text}) order by all', limit=limit, seconds=SECONDS
-        )
+        drawn, lasts = [*self.shown, 'value'], ''
+        if self.lasting:
+            mind += [*self._left_out(text, columns), *self._infinite(text)]
+            text, drawn = self._sorted(text, columns), [*self.shown, 'duration', 'value']
+            lasts, uncounted = self._lasts()
+            mind += uncounted
+        rows = self.warehouse.query(f'select {_list(drawn)} from ({text}) order by all', limit=limit, seconds=SECONDS)
         unit, unknown = self._unit()
-        return Drawn(rows, self._said(unit), [*mind, *unknown], unit)
+        return Drawn(rows, self._said(unit), [*mind, *unknown], unit, lasts)
+
+    def _sorted(self, text: str, columns: list[str]) -> str:
+        """*text* as duration curves: each number with how long there is one as high as it.
+
+        A label lasts as long as its weight says, or counts as one. Numbers that
+        a solver cannot tell apart are one step at the lower of them. Of a year
+        of hours, most points lie on each other in any chart. So of those in
+        one step across and up, the last is kept. The highest number is in a
+        step of its own.
+        """
+        counted = [dim for dim in self.lasting if dim in self.warehouse.project.settings.weights]
+        by = ' * '.join(map(_weight, counted)) or '1'
+        apart = f'partition by {_list(self.shown)}' if self.shown else ''
+        named = ''.join(f'{sql.name(dim)}, ' for dim in self.shown)
+        return (
+            f'with numbers as (select {named}value::double as value, {by} as lasts '
+            f'from ({self._weighed(text, counted, columns)}) where isfinite(value::double)), '
+            f'lasts as (select {named}min(value) as value, sum(lasts)::double as lasts from numbers group by {named}'
+            f'round(value / (select nullif(max(abs(value)), 0) from numbers) / {SAME})), '
+            f'curve as (select *, sum(lasts) over ({apart} order by value desc) as duration from lasts), '
+            f'placed as (select *, floor(duration / max(duration) over one * {FINE}) as across, '
+            f'floor((value - min(value) over one) / nullif(max(value) over one - min(value) over one, 0) * {FINE}) as up '
+            f'from curve window one as ({apart})) '
+            f'select * from placed window down as ({apart} order by value desc) '
+            'qualify (across, up) is distinct from lead((across, up)) over down'
+        )
+
+    def _lasts(self) -> tuple[str, list[str]]:
+        """What the length of a duration curve is in, and what keeps that from being known."""
+        settings, unit = self.warehouse.project.settings, '1'
+        for dim in self.lasting:
+            by = settings.weights.get(dim)
+            one = settings.unit(f'source.{by}') if by else settings.units.get(dim)
+            if one is None:
+                return '', [
+                    f"It counts labels of {dim}, and not how long they last, because 'units' in project.yaml has nothing for {by or dim}."
+                ]
+            unit = _times(unit, one)
+        return unit.removeprefix('1'), []
 
     def _unit(self) -> tuple[str, list[str]]:
         """What the numbers are in once they are put together, and what keeps that from being known.
@@ -180,7 +233,7 @@ class _Entry:
     def _weighed(self, text: str, dims: list[str], columns: list[str]) -> str:
         """*text* with how many each label of *dims* stands for as a column of its own."""
         for dim in dims:
-            table = f'source.{self.weights[dim]}'
+            table = f'source.{self.warehouse.project.settings.weights[dim]}'
             on = ['run', dim]
             if self.slices in self.warehouse.columns(table):
                 if self.slices in columns:
@@ -278,7 +331,7 @@ class _Entry:
         )
 
     def _left_out(self, text: str, columns: list[str]) -> list[str]:
-        """Whether a mean is one of fewer than all, because an entry has no row somewhere."""
+        """Whether a mean is one of fewer than all, or a curve is shorter, because an entry has no row somewhere."""
         dims = [one for one in columns if one not in ('scenario', 'run')]
         stepped = any(self.how.get(dim) == 'sum' and dim in self.tile.every for dim in dims)
         sliced = any(self.slices in self._columns(dim) for dim in dims if dim != self.slices)
@@ -289,7 +342,15 @@ class _Entry:
         found = self.warehouse.query(f'select count(*) as n from ({text})', seconds=SECONDS)['n'][0]
         if found >= whole:
             return []
+        if self.lasting:
+            return [f'{self._name} has no row at some labels. Those are left out, and the curve is shorter by them.']
         return [f'{self._name} has no row at some labels. Those are left out of the average, and do not count as zero.']
+
+    def _infinite(self, text: str) -> list[str]:
+        endless = f'select count(*) as n from ({text}) where not isfinite(value::double)'
+        if found := self.warehouse.query(endless, seconds=SECONDS)['n'][0]:
+            return [f'{found} {"number is" if found == 1 else "numbers are"} not finite, and no part of the curve.']
+        return []
 
     @property
     def _name(self) -> str:
@@ -336,6 +397,8 @@ class _Entry:
             for how, words in HOWS.items()
             if how in self.how.values()
         ]
+        if self.lasting:
+            done.append(f'sorted from the highest, over {_and([self._over(dim) for dim in self.lasting])}')
         of = [
             f'{dim} {_label(some[0])}'
             for dim, some in self.at.items()
@@ -353,7 +416,9 @@ class _Entry:
 
     def _over(self, dim: str) -> str:
         """*dim* as it is put together: how many labels, or which step of them, and what each counts as."""
-        by = self.weights.get(dim) if self.how[dim] in ('sum', 'mean') else None
+        by = self.weights.get(dim) if self.how.get(dim) in ('sum', 'mean') else None
+        if dim in self.lasting:
+            by = self.warehouse.project.settings.weights.get(dim)
         if dim in self.tile.every:
             every = self.tile.every[dim]
             step = f'each {every}' if isinstance(every, str) else f'each {every} of {dim}'

@@ -11,10 +11,10 @@ import { finer, stepsOf, within, type Step } from './steps'
 /** A tile that says nothing yet. */
 export const BLANK: Tile = {
   title: '', text: null, summary: null, view: null, show: null, mark: 'table', x: null, y: null, color: null, facet: null,
-  at: {}, range: {}, every: {}, over: {}, axis: null, order: null, unit: '', description: '', place: { left: null, width: null, height: null },
+  at: {}, range: {}, every: {}, over: {}, duration: null, axis: null, order: null, unit: '', description: '', place: { left: null, width: null, height: null },
 } // prettier-ignore
 
-export type Drawn = 'area' | 'line' | 'bar' | 'cells' | 'table'
+export type Drawn = 'area' | 'line' | 'duration' | 'bar' | 'cells' | 'table'
 export type Channel = 'x' | 'color' | 'facet'
 export const CHANNELS: Channel[] = ['x', 'color', 'facet']
 
@@ -24,6 +24,8 @@ export interface View {
   x: string | null
   color: string | null
   facet: string | null
+  /** What a duration curve sorts beside what is across, as the days beside the hours of each. */
+  sorted: string[]
   at: Record<string, string>
   /** How a dimension is put together: the whole of one that is not drawn, or each step of one that is. */
   over: Record<string, How>
@@ -48,7 +50,7 @@ const SCENARIO = 'scenario'
 const COLOURS = 8
 const PANELS = 4
 /** How many steps of a scale fit where, by the mark for what runs across. */
-const ROOM: Record<Drawn, number> = { area: 800, line: 800, cells: 370, table: 370, bar: 60 }
+const ROOM: Record<Drawn, number> = { area: 800, line: 800, duration: Infinity, cells: 370, table: 370, bar: 60 }
 const DOWN = 60
 const APART = 12
 /** How many numbers the server draws at most. */
@@ -72,6 +74,19 @@ export function labels({ dims, cases, keep, range }: Scope, dim: string): string
 
 const isOrdered = ({ dims }: Scope, dim: string | null) => dim !== null && dim in dims && dims[dim]!.kind !== 'text'
 
+/** Whether a label of *dim* lasts, as an hour does, or a day that stands for many: what is sorted into a duration curve. */
+const lasts = (scope: Scope, dim: string | null) => dim !== null && !scope.dims[dim]?.swept && (isOrdered(scope, dim) || Boolean(scope.dims[dim]?.stands))
+
+/** The dimensions that run across: one, or all that a duration curve sorts. */
+export const across = (view: View) => [...(view.x === null ? [] : [view.x]), ...view.sorted]
+
+/** *view* as a duration curve of all the time it has: the typical days are sorted with their hours, wherever they were. */
+export function lasting(view: View, scope: Scope): View {
+  const sorted = scope.entry.dims.filter((dim) => dim !== view.x && !view.over[dim] && lasts(scope, dim))
+  const kept = (dim: string | null) => (dim !== null && sorted.includes(dim) ? null : dim)
+  return { ...view, mark: 'duration', sorted, color: kept(view.color), facet: kept(view.facet) }
+}
+
 /** Whether what colour tells apart adds up: the output of two technologies does, and two scenarios, prices or peaks do not. */
 export const stacks = (view: View, { entry }: Scope) =>
   view.color !== null && entry.usual[view.color]?.how === 'sum' && !Object.values(view.over).some((how) => how === 'max' || how === 'min')
@@ -81,13 +96,13 @@ export const isLong = (scope: Scope, dim: string) => isOrdered(scope, dim) && sc
 
 /** The steps a scale can be drawn in, and the one that *view* draws it in: the one chosen, or the finest there is room for. */
 export function stepping(view: View, scope: Scope, dim: string): { on: Step | null; of: Step[]; room: number } {
-  if (!isOrdered(scope, dim) || scope.dims[dim]!.swept) return { on: null, of: [], room: MOST }
+  if (!isOrdered(scope, dim) || scope.dims[dim]!.swept || (view.mark === 'duration' && across(view).includes(dim))) return { on: null, of: [], room: MOST }
   const some = labels(scope, dim)
   const of = stepsOf(scope.dims[dim]!.kind, some)
   const drawn = (one: string | null) => (one === null || one === dim ? 1 : (stepping(view, scope, one).on?.points ?? labels(scope, one).length) || 1)
-  const across = view.x === dim
-  const apart = across ? drawn(view.color) * drawn(view.facet) : 1
-  const most = across ? ROOM[view.mark ?? 'line'] : view.facet === dim ? APART : view.mark === 'cells' || view.mark === 'table' ? DOWN : COLOURS
+  const runs = view.x === dim
+  const apart = runs ? drawn(view.color) * drawn(view.facet) : 1
+  const most = runs ? ROOM[view.mark ?? 'line'] : view.facet === dim ? APART : view.mark === 'cells' || view.mark === 'table' ? DOWN : COLOURS
   const chosen = view.every[dim]
   const room = Math.floor(MOST / apart)
   if (chosen === '1') return { on: null, of, room }
@@ -101,6 +116,7 @@ export function marks(view: View, scope: Scope): Drawn[] {
   return [
     ...(ordered && stacks(view, scope) ? (['area'] as const) : []),
     ...(ordered ? (['line'] as const) : []),
+    ...(lasts(scope, view.x) ? (['duration'] as const) : []),
     'bar',
     ...(view.color ? (['cells'] as const) : []),
     'table',
@@ -133,7 +149,7 @@ export function arranged(scope: Scope): View {
   const color = kindOf(scope.entry) === 'dual' ? (scenario() ?? colour()) : (colour() ?? scenario())
   const facet = scenario() ?? take(text().filter((dim) => size(dim) > 1 && size(dim) <= PANELS).at(-1))
   const over = Object.fromEntries([...free].flatMap((dim) => (isMany(scope, dim) && scope.entry.usual[dim] ? [[dim, scope.entry.usual[dim].how]] : [])))
-  return settled({ show: scope.entry.table, mark: null, x: x ?? SCENARIO, color, facet, at: {}, over, every: {} }, scope)
+  return settled({ show: scope.entry.table, mark: null, x: x ?? SCENARIO, color, facet, sorted: [], at: {}, over, every: {} }, scope)
 }
 
 /**
@@ -145,13 +161,16 @@ export function settled(view: View, scope: Scope, just: string | null = null): V
   const { entry, cases } = scope
   const compared = cases.length > 1
   const known = [...entry.dims, ...(compared ? [SCENARIO] : [])]
-  const next: View = { ...view, at: {}, over: {}, every: {} }
+  const next: View = { ...view, sorted: [], at: {}, over: {}, every: {} }
   const taken = new Set<string>()
   for (const channel of CHANNELS) {
     const dim = view[channel]
     if (dim === null || !known.includes(dim) || taken.has(dim)) next[channel] = null
     else taken.add(dim)
   }
+  if (view.mark === 'duration') next.sorted = [...new Set(view.sorted)].filter((dim) => entry.dims.includes(dim) && !taken.has(dim) && lasts(scope, dim))
+  if (next.x === null) next.x = next.sorted.shift() ?? null
+  for (const dim of across(next)) taken.add(dim)
   for (const dim of entry.dims) if (!taken.has(dim) && view.over[dim]) next.over[dim] = view.over[dim]
   const held = (dim: string) => {
     const at = view.at[dim]
@@ -171,7 +190,8 @@ export function settled(view: View, scope: Scope, just: string | null = null): V
     for (const one of ['color', 'facet'] as const) if (next[one] === across) next[one] = null
     delete next.at[across]
   }
-  for (const dim of entry.dims) if (!CHANNELS.some((one) => next[one] === dim) && !next.over[dim]) held(dim)
+  if (next.mark === 'duration' && !lasts(scope, next.x)) [next.mark, next.sorted] = ['line', []]
+  for (const dim of entry.dims) if (![next.color, next.facet, ...across(next)].includes(dim) && !next.over[dim]) held(dim)
   const steps = [next.color, next.facet, next.x].filter((dim) => dim !== null)
   for (const dim of steps) if (view.over[dim]) next.over[dim] = view.over[dim]
   const fits = marks(next, scope)
@@ -191,13 +211,14 @@ export function settled(view: View, scope: Scope, just: string | null = null): V
 
 /** *dim* put on a channel, held one label at a time, or added up. What was on the channel takes the place it leaves. */
 export function moved(view: View, dim: string, to: Channel | 'at' | How, scope: Scope): View {
-  const next: View = { ...view, at: { ...view.at }, over: { ...view.over }, every: { ...view.every } }
+  const next: View = { ...view, sorted: view.sorted.filter((one) => one !== dim), at: { ...view.at }, over: { ...view.over }, every: { ...view.every } }
   const from = CHANNELS.find((one) => view[one] === dim) ?? null
   if (from === to) return view
   delete next.at[dim]
   delete next.over[dim]
   if (from) next[from] = null
   if (isHow(to)) next.over[dim] = to
+  else if (to === 'x' && view.mark === 'duration' && lasts(scope, dim)) next.sorted.push(dim)
   else if (to === 'at') next.at[dim] = dim === SCENARIO ? scope.cases[0]! : usual(scope, dim)
   else {
     const before = view[to]
@@ -246,10 +267,11 @@ export function tileOf(view: View, scope: Scope, title = nameOf(view.show)): Til
   }
   for (const [dim, ends] of Object.entries(scope.range))
     if (scope.entry.dims.includes(dim) && !(dim in at)) range[dim] = scope.dims[dim]?.kind === 'number' ? [Number(ends[0]), Number(ends[1])] : ends
-  const mark = view.mark === 'bar' && view.color !== null && !stacks(view, scope) ? 'grouped' : view.mark!
+  const mark = view.mark === 'bar' && view.color !== null && !stacks(view, scope) ? 'grouped' : (view.mark as Exclude<Drawn, 'duration'>)
   const cells = view.mark === 'cells'
+  const sorted = view.mark === 'duration'
   return {
-    ...BLANK, title, show: kindOf(scope.entry) === 'dual' ? view.show : nameOf(view.show), mark, x: view.x, y: cells ? view.color : null, color: cells ? null : view.color,
+    ...BLANK, title, show: kindOf(scope.entry) === 'dual' ? view.show : nameOf(view.show), mark: sorted ? 'line' : mark, duration: sorted ? across(view) : null, x: sorted ? null : view.x, y: cells ? view.color : null, color: cells ? null : view.color,
     facet: view.facet, at, range, every, over: view.over,
   } // prettier-ignore
 }
@@ -258,10 +280,10 @@ export function tileOf(view: View, scope: Scope, title = nameOf(view.show)): Til
 export function viewOf(tile: Tile, filters: Filter[]): { view: View; cases: string[]; kept: Kept } {
   const cells = tile.mark === 'cells'
   const view: View = {
-    show: tile.show!, mark: tile.mark === 'grouped' ? 'bar' : (tile.mark as Drawn), x: tile.x, color: cells ? tile.y : tile.color,
-    facet: tile.facet, at: {}, over: tile.over, every: Object.fromEntries(Object.entries(tile.every).map(([dim, one]) => [dim, String(one)])),
+    show: tile.show!, mark: tile.duration ? 'duration' : tile.mark === 'grouped' ? 'bar' : (tile.mark as Drawn), x: tile.duration?.[0] ?? tile.x, color: cells ? tile.y : tile.color,
+    facet: tile.facet, sorted: tile.duration?.slice(1) ?? [], at: {}, over: tile.over, every: Object.fromEntries(Object.entries(tile.every).map(([dim, one]) => [dim, String(one)])),
   } // prettier-ignore
-  const drawn = [view.x, view.color, view.facet]
+  const drawn = [...across(view), view.color, view.facet]
   const kept: Record<string, Cell[]> = Object.fromEntries(filters.map(({ column, chosen, options }) => [column, chosen.length < options.length ? chosen : []]))
   for (const [dim, some] of Object.entries(tile.at)) kept[dim] = [some].flat()
   const keep: Record<string, string[]> = {}
@@ -277,7 +299,7 @@ export function viewOf(tile: Tile, filters: Filter[]): { view: View; cases: stri
 /** *tile* without what a filter of the board decides, so that it follows the filter as the board's other tiles do. */
 export function onBoard(tile: Tile, filters: { column: string; pick: 'one' | 'many' }[]): Tile {
   const at = { ...tile.at }
-  const drawn = [tile.x, tile.y, tile.color, tile.facet]
+  const drawn = [tile.x, tile.y, tile.color, tile.facet, ...(tile.duration ?? [])]
   for (const { column, pick } of filters)
     if (column in at && (pick === 'many' ? drawn.includes(column) : [at[column]].flat().length === 1)) delete at[column]
   return { ...tile, at }
@@ -291,13 +313,13 @@ export function viewIn(asked: URLSearchParams): { view: View | null; kept: Kept 
   const show = asked.get('show')
   if (!show) return { view: null, kept }
   const one = (name: string) => Object.fromEntries(group(name).map(([dim, some]) => [dim, some[0]!]))
-  const mark = ['area', 'line', 'bar', 'cells', 'table'].find((name) => name === asked.get('mark')) as Drawn | undefined
+  const mark = ['area', 'line', 'duration', 'bar', 'cells', 'table'].find((name) => name === asked.get('mark')) as Drawn | undefined
   const over = Object.fromEntries(Object.entries(one('over')).filter(([, how]) => isHow(how))) as Record<string, How>
-  return { view: { show, mark: mark ?? null, x: asked.get('x'), color: asked.get('color'), facet: asked.get('facet'), at: one('at'), over, every: one('every') }, kept }
+  return { view: { show, mark: mark ?? null, x: asked.get('x'), color: asked.get('color'), facet: asked.get('facet'), sorted: asked.getAll('sorted'), at: one('at'), over, every: one('every') }, kept }
 }
 
 export function asked(view: View | null, { keep, range }: Kept, cases: string[]): Record<string, string | string[]> {
   const under = (name: string, some: Record<string, string | string[]>) => Object.entries(some).map(([dim, one]) => [`${name}.${dim}`, one] as const)
   const channels = view ? (['show', 'mark', ...CHANNELS] as const).flatMap((key) => (view[key] ? [[key, view[key]] as const] : [])) : []
-  return Object.fromEntries([...channels, ...under('at', view?.at ?? {}), ...under('over', view?.over ?? {}), ...under('every', view?.every ?? {}), ...under('keep', keep), ...under('range', range), ['case', cases] as const])
+  return Object.fromEntries([...channels, ['sorted', view?.sorted ?? []] as const, ...under('at', view?.at ?? {}), ...under('over', view?.over ?? {}), ...under('every', view?.every ?? {}), ...under('keep', keep), ...under('range', range), ['case', cases] as const])
 }

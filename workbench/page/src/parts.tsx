@@ -195,7 +195,10 @@ export function Menu({ button, className, title, name, children, ...drag }: Menu
     const pop = panel.current!
     pop.showPopover()
     pop.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - pop.offsetWidth - 8))}px`
-    pop.style.top = `${box.bottom + pop.offsetHeight + 12 > window.innerHeight ? Math.max(8, box.top - pop.offsetHeight - 5) : box.bottom + 5}px`
+    const [above, below] = [box.top - 13, window.innerHeight - box.bottom - 13]
+    const up = pop.offsetHeight > below && above > below
+    pop.style.maxHeight = `${up ? above : below}px`
+    pop.style.top = `${up ? box.top - 5 - pop.offsetHeight : box.bottom + 5}px`
     pop.querySelector<HTMLElement>('a, button, input')?.focus()
   }, [open])
   useEffect(() => {

@@ -194,6 +194,10 @@ class Tile(_File):
     figures of every scenario side by side, or ``differences``, what each of the
     others sets and does otherwise than the first.
 
+    ``duration`` makes the line a duration curve: the numbers of the dimensions
+    it lists, sorted from the highest, over how long each lasts, which is the
+    weight of its label.
+
     ``axis`` sets the first and the last number of the axis, or of the colours
     of ``cells``, with null for an end that the rows decide. ``order: size``
     puts the names of bars and of cells from the largest to the smallest.
@@ -216,11 +220,29 @@ class Tile(_File):
     range: dict[str, Annotated[list[Label], Field(min_length=2, max_length=2)]] = {}
     every: dict[str, Period | Annotated[StrictInt, Field(gt=1)]] = {}
     over: dict[str, Literal['sum', 'mean', 'max', 'min']] = {}
+    duration: Annotated[list[str], Field(min_length=1)] | None = None
     axis: Annotated[list[StrictInt | Finite | None], Field(min_length=2, max_length=2)] | None = None
     order: Literal['size'] | None = None
     unit: str = ''
     description: str = ''
     place: Place = Field(default_factory=Place)
+
+    def _lasting(self) -> None:
+        """Refuse a duration curve that is no line, that says what x is, or that sorts what is somewhere else."""
+        if self.duration is None:
+            return
+        if self.mark != 'line':
+            raise ValueError(f"'duration' is drawn as a line, so 'mark' is 'line' and not '{self.mark}'")
+        if self.x is not None:
+            raise ValueError('how long a number lasts is drawn as x, so leave x out')
+        if 'scenario' in self.duration:
+            raise ValueError('scenarios are alternatives, so none lasts longer than another')
+        if 'scenario' in self.over:
+            raise ValueError(
+                "a duration curve is of one scenario. Name 'scenario' as color or facet, or hold it with 'at'"
+            )
+        if twice := {self.color, self.facet, *self.over} & set(self.duration):
+            raise ValueError(f"'{min(twice)}' is sorted along 'duration', so it is on no channel and not in 'over'")
 
     @model_validator(mode='after')
     def _reaching(self) -> Self:
@@ -241,7 +263,7 @@ class Tile(_File):
         """The tile with every channel named: an entry's value is the height of a chart, or the colour of its cells."""
         if self.show is None or self.mark == 'table':
             return self
-        return self.model_copy(update={self._implied: 'value'})
+        return self.model_copy(update={self._implied: 'value'} | ({'x': 'duration'} if self.duration else {}))
 
     @property
     def _implied(self) -> str:
@@ -261,10 +283,11 @@ class Tile(_File):
                 raise ValueError(f"a {made} is laid out by the page, so leave '{min(more)}' out")
         if self.order and self.mark not in ('bar', 'grouped', 'cells'):
             raise ValueError(f"a {self.mark} has no 'order': only bars and cells can stand by their size")
-        if self.show is None and (self.at or self.over or self.range or self.every):
-            raise ValueError("'at', 'range', 'every' and 'over' go with 'show'. Narrow a view in its query")
+        if self.show is None and (self.at or self.over or self.range or self.every or self.duration):
+            raise ValueError("'at', 'range', 'every', 'over' and 'duration' go with 'show'. Narrow a view in its query")
         if self.show is not None and getattr(self, self._implied) is not None:
             raise ValueError(f"the value of '{self.show}' is drawn as {self._implied}, so leave {self._implied} out")
+        self._lasting()
         needed = {'table': [], 'cells': ['x', 'y', 'color']}.get(self.mark, ['x', 'y'])
         if missing := [channel for channel in needed if getattr(self.drawn, channel) is None]:
             raise ValueError(f"a tile with mark '{self.mark}' names a column as {' and '.join(missing)}")

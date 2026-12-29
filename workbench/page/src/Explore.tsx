@@ -7,13 +7,13 @@ import { Grid, Pivot } from './DataTable'
 import { change, label, short } from './format'
 import { Menu, Pick, Problems, Segment, Whole } from './parts'
 import { go, link } from './place'
-import { BLANK, CHANNELS, closer, isLong, kindOf, labels, marks, moved, nameOf, onBoard, ranged, stepping, tileOf, type Channel, type Drawn, type Scope, type View } from './view'
+import { across, BLANK, CHANNELS, closer, isLong, kindOf, labels, lasting, marks, moved, nameOf, onBoard, ranged, stepping, tileOf, type Channel, type Drawn, type Scope, type View } from './view'
 import { figuresIn, useWorkspace } from './workspace'
 
 /** KaTeX loads with the first maths that is shown. Where it does not load, the maths is there as it is written. */
 const Tex = lazy(() => import('./Math').then(({ Tex }) => ({ default: Tex }), () => ({ default: ({ source }: { source: string }) => <pre>{source}</pre> })))
 
-const MARKS: Record<Drawn, string> = { area: 'Area', line: 'Line', bar: 'Bars', cells: 'Heat map', table: 'Table' }
+const MARKS: Record<Drawn, string> = { area: 'Area', line: 'Line', duration: 'Duration curve', bar: 'Bars', cells: 'Heat map', table: 'Table' }
 const WELLS: Record<Channel, string> = { x: 'Across', color: 'Colour', facet: 'Panels' }
 const HOWS: (readonly [How, string])[] = [['sum', 'Added up'], ['mean', 'Average'], ['max', 'Highest'], ['min', 'Lowest']]
 type Place = Channel | 'at' | How
@@ -134,12 +134,13 @@ function Wells({ scope, view }: { scope: Scope; view: View }) {
   const usual = (dim: string) => scope.entry.usual[dim]?.how ?? 'mean'
   const put = (dim: string, to: Place) => setView(moved(view, dim, to, scope))
   const together = scope.entry.dims.filter((dim) => dim in view.over && !CHANNELS.some((one) => view[one] === dim))
+  const titled = (channel: Channel) => (channel === 'color' && view.mark === 'cells' ? 'Down' : channel === 'x' && view.mark === 'duration' ? 'Sorted over' : WELLS[channel])
   const chip = (dim: string, text = dim) => <Chip key={dim} dim={dim} text={text} scope={scope} view={view} put={(to) => put(dim, to)} />
   return (
     <div className="wells">
       {CHANNELS.map((channel) => (
-        <Well key={channel} title={channel === 'color' && view.mark === 'cells' ? 'Down' : WELLS[channel]} drop={(dim) => put(dim, channel)}>
-          {view[channel] && [chip(view[channel]), <Steps key="steps" dim={view[channel]} scope={scope} view={view} />]}
+        <Well key={channel} title={titled(channel)} drop={(dim) => put(dim, channel)}>
+          {view[channel] && [chip(view[channel]), <Steps key="steps" dim={view[channel]} scope={scope} view={view} />, ...(channel === 'x' ? view.sorted.map((dim) => chip(dim)) : [])]}
         </Well>
       ))}
       <Well title="Put together" drop={(dim) => dim !== 'scenario' && put(dim, usual(dim))}>
@@ -153,7 +154,7 @@ function Wells({ scope, view }: { scope: Scope; view: View }) {
       <Well title="One at a time" drop={(dim) => put(dim, 'at')}>
         {Object.entries(view.at).map(([dim, one]) => chip(dim, `${dim} ${label(one)}`))}
       </Well>
-      <Segment of={marks(view, scope).map((mark) => [mark, MARKS[mark]] as const)} on={view.mark!} pick={(mark) => setView({ ...view, mark })} name="Draw as" />
+      <Segment of={marks(view, scope).map((mark) => [mark, MARKS[mark]] as const)} on={view.mark!} pick={(mark) => setView(mark === 'duration' ? lasting(view, scope) : { ...view, mark })} name="Draw as" />
     </div>
   )
 }
@@ -214,8 +215,8 @@ function Well({ title, drop, children }: { title: string; drop: (dim: string) =>
 function Chip({ dim, text, scope, view, put }: { dim: string; text: string; scope: Scope; view: View; put: (to: Place) => void }) {
   const usual = scope.entry.usual[dim]
   const down = view.mark === 'cells'
-  const now = CHANNELS.find((one) => view[one] === dim) ?? view.over[dim] ?? 'at'
-  const apart: [Place, string][] = [['x', 'Across the chart'], ['color', down ? 'Down the side' : 'In colours'], ['facet', 'A panel each']]
+  const now = CHANNELS.find((one) => view[one] === dim || (one === 'x' && across(view).includes(dim))) ?? view.over[dim] ?? 'at'
+  const apart: [Place, string][] = [['x', view.mark === 'duration' ? 'Sorted' : 'Across the chart'], ['color', down ? 'Down the side' : 'In colours'], ['facet', 'A panel each']]
   const item = ([to, words]: readonly [string, string, ...unknown[]], close: () => void) => (
     <button key={to} aria-current={to === now || undefined} onClick={() => (close(), put(to as Place))}>
       {words}

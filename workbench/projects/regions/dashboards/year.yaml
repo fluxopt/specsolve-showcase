@@ -17,6 +17,12 @@ tiles:
     color: scenario
     every: {snapshot: day}
     over: {bus: mean}
+  - title: Price, from the highest hour
+    show: dual.balance
+    mark: line
+    duration: [snapshot]
+    color: scenario
+    over: {bus: mean}
   - title: Batteries in the first week of June
     show: level
     mark: line

@@ -103,6 +103,13 @@ def test_an_axis_and_an_order_are_written_as_somebody_would(mine):
     assert kept(mine)[1].tile.axis == [None, 40_000]
 
 
+def test_a_duration_curve_is_written_in_a_line(mine):
+    curve = Tile(title='Load', show='load', mark='line', duration=['hour', 'day'], color='scenario', at={'year': 2030})
+    save(mine, [*kept(mine), saving.Placed(tile=curve)])
+    assert '+     duration: [hour, day]' in changed(mine)
+    assert kept(mine)[-1].tile == curve
+
+
 WRITTEN = [
     pytest.param('One line', '+   - text: One line', id='one line'),
     pytest.param('# Why\n\nA *cap* binds: 10 t.\n- so what\n', '+   - text: |', id='several lines'),
