@@ -21,6 +21,7 @@ import mathspec
 from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.scalarstring import LiteralScalarString
 
 from workbench.project import Dashboard, Project, ProjectError, Scenario, Tile, parsed
 
@@ -232,7 +233,9 @@ def _text(value: Any) -> Any:
 
 
 def _flow(value: Any) -> Any:
-    """*value*, a mapping or a list on one line."""
+    """*value*, a mapping or a list on one line, and a text of several lines on as many."""
+    if isinstance(value, str) and '\n' in value:
+        return LiteralScalarString(value)
     if isinstance(value, dict):
         node = CommentedMap((key, _flow(one)) for key, one in value.items())
     elif isinstance(value, list):

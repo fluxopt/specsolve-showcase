@@ -3,6 +3,22 @@ import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode
 
 import type { Case } from './workspace'
 
+/** An element with its width and height, which are known before anything of it is on screen. */
+export function useSize<T extends HTMLElement>() {
+  const box = useRef<T>(null)
+  const [size, setSize] = useState<readonly [number, number] | null>(null)
+  useLayoutEffect(() => {
+    const { current } = box
+    if (!current) return
+    const look = () => setSize((before) => (before?.[0] === current.offsetWidth && before[1] === current.offsetHeight ? before : [current.offsetWidth, current.offsetHeight]))
+    look()
+    const watch = new ResizeObserver(look)
+    watch.observe(current)
+    return () => watch.disconnect()
+  }, [])
+  return [box, size] as const
+}
+
 /** What went wrong, in the server's own words, one problem per line. */
 export function Problems({ error }: { error: unknown }) {
   const lines = (error instanceof Error ? error.message : String(error)).split('\n')
@@ -168,7 +184,7 @@ export function Pick({ name, of, on, pick }: { name: string; of: string[]; on: s
   )
 }
 
-/** A button that opens a small panel under it. It closes on Escape, on a click elsewhere, and when *children* say so. */
+/** A button that opens a small panel under it, over all there is, whatever it is in. It closes on Escape, on a click elsewhere, and when *children* say so. */
 export function Menu({ button, className, title, name, children, ...drag }: MenuProps) {
   const [open, setOpen] = useState(false)
   const opener = useRef<HTMLButtonElement>(null)
@@ -177,6 +193,7 @@ export function Menu({ button, className, title, name, children, ...drag }: Menu
     if (!open) return
     const box = opener.current!.getBoundingClientRect()
     const pop = panel.current!
+    pop.showPopover()
     pop.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - pop.offsetWidth - 8))}px`
     pop.style.top = `${box.bottom + pop.offsetHeight + 12 > window.innerHeight ? Math.max(8, box.top - pop.offsetHeight - 5) : box.bottom + 5}px`
     pop.querySelector<HTMLElement>('a, button, input')?.focus()
@@ -202,7 +219,7 @@ export function Menu({ button, className, title, name, children, ...drag }: Menu
         {button}
       </button>
       {open && (
-        <div className="pop" ref={panel}>
+        <div className="pop" ref={panel} popover="manual">
           {children(() => setOpen(false))}
         </div>
       )}

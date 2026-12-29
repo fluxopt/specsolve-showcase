@@ -54,8 +54,7 @@ of are on the left. Tick two cases, and every chart compares them.
   them, the overview. It has the key figures of every case side by side. Then, for
   each case, it says which levers and patches make it differ from the first, and which
   quantities and prices that moves most. Each of these is a link to its chart.
-  *Add to board* puts a chart of yours on a board. Rename, move and remove tiles
-  there, then save.
+  *Add to board* puts a chart of yours on a board.
 - **Explore** draws any input, decision, result or price of the spec, without SQL
   and without a file. Each of its dimensions is a chip: show it across the chart,
   in colours or in panels, put it together into one number, or look at one label
@@ -68,6 +67,14 @@ of are on the left. Tick two cases, and every chart compares them.
 - **More** has the *Model*, which is the spec as maths and as YAML with a scenario's
   patches in it, and *SQL*, a query over every run for what one entry cannot say.
   *Edit* on the Model page changes `model.yaml` itself.
+
+A board is shaped where it stands. Drag a tile by its head and resize it by its
+corner, or do both from the keyboard: on the grip of a tile, the arrow keys move it
+and with Shift they resize it. A chart takes the size of its tile. *Add* puts a text
+in Markdown, the key figures or the differences on the board. The menu of a tile
+doubles, describes or removes it. *Undo* takes back every step, and nothing is in the
+file until it is saved. A phone has the tiles under each other, in the order of the
+file.
 
 *Try levers* solves a scenario with its levers moved. The answer joins the cases,
 and can be kept as a scenario file. The address of the page has all that is on
@@ -192,6 +199,14 @@ tiles:
   the columns to draw.
 - `summary` is a tile the page lays out on its own: `figures`, the key figures of each
   scenario, or `differences`, what makes each of them differ from the first.
+- `text` is a tile of its own words, in Markdown, with maths as `` $`x^2`$ ``. It needs
+  no title.
+- `place: {left: 6, width: 4, height: 12}` puts a tile of any kind on a board of 12
+  columns. Each part may be left out. The tile then stands beside the one before it
+  where there is room, half as wide as the board or all of it for a table or a facet,
+  and as high as its content. A row is 20 pixels. Each tile goes up as far as the ones
+  before it in the file let it. So a tile that is moved is a few lines that are moved,
+  and one that is resized is one line that is changed.
 - `mark` is `table`, `bar`, `grouped`, `line`, `area` or `cells`. `bar` stacks
   what `color` tells apart, and `grouped` puts it side by side.
 - `color` tells series apart, and `facet` repeats the chart per label. In
@@ -305,7 +320,7 @@ names a column the model no longer has is found before anything is solved.
 
 - the bindings return the rows the solve job in [`../src`](../src/showcase/scenarios.py)
   builds in Python, for its four scenarios, and the spec is the same;
-- 64 mistakes in a project folder are each named by their file, before a solve;
+- 69 mistakes in a project folder are each named by their file, before a solve;
 - what a tile puts together is what a plain loop over the archive's rows makes of it,
   for 240 tiles drawn at random over six kinds of entry;
 - what moves between two scenarios is the number that its own chart draws;
@@ -325,6 +340,9 @@ project:
   draws a sample of 120 of the charts that this leads to;
 - a change of the model is saved as it was typed, and what mathspec refuses is marked on
   its line and not written;
+- a board is dragged, resized and written on, by pointer and by keyboard, and its file
+  puts every tile where it was dropped, on 3,000 boards drawn at random; every step is
+  taken back; every tile of every board is as high as its content on three screens;
 - a year of hours opens in steps, a drag looks closer, and what is on screen goes on a
   board;
 - a broken answer takes its own tile alone, and the page gets over a server that is away;

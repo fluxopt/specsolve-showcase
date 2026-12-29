@@ -7,7 +7,7 @@ import pytest
 
 from workbench import Project, ProjectError, saving
 from workbench.check import check
-from workbench.project import Scenario, Tile
+from workbench.project import Place, Scenario, Tile
 
 BOARD = """\
 # What the board meeting looks at.
@@ -85,6 +85,33 @@ def test_a_key_a_tile_no_longer_needs_goes(mine):
     cost, _ = kept(mine)
     save(mine, [cost, saving.Placed(was=1, tile=Tile(title='Emissions', show='emissions', mark='table'))])
     assert Project(mine).dashboards['mine'].tiles[1] == Tile(title='Emissions', show='emissions')
+
+
+def test_a_tile_that_is_moved_or_made_larger_changes_a_line_of_its_own(mine):
+    cost, emissions = kept(mine)
+    save(mine, [cost, saving.Placed(was=1, tile=emissions.tile.model_copy(update={'place': Place(left=2, height=9)}))])
+    assert changed(mine) == ['+     place: {left: 2, height: 9}'], 'only what is said of its place is written'
+    save(mine, [cost, emissions])
+    assert changed(mine) == [], 'where it was before, the line is gone'
+
+
+WRITTEN = [
+    pytest.param('One line', '+   - text: One line', id='one line'),
+    pytest.param('# Why\n\nA *cap* binds: 10 t.\n- so what\n', '+   - text: |', id='several lines'),
+    pytest.param('  ahead\nand not\n\n\n', None, id='a line that starts with spaces'),
+    pytest.param('ends in spaces  \nand a tab\t\n', None, id='spaces at the end of a line'),
+    pytest.param('- {a: 1}\n# no comment', None, id='what looks like YAML'),
+]
+
+
+@pytest.mark.parametrize(('text', 'line'), WRITTEN)
+def test_a_text_is_read_back_as_it_was_typed(mine, text: str, line: str | None):
+    save(mine, [*kept(mine), saving.Placed(tile=Tile(text=text))])
+    assert kept(mine)[-1].tile == Tile(text=text)
+    assert line is None or line in changed(mine), 'as somebody would write it'
+    again = saving.Placed(was=2, tile=Tile(text=f'More.\n{text}'))
+    save(mine, [*kept(mine)[:2], again])
+    assert kept(mine)[-1].tile == again.tile
 
 
 DATED = Tile(title='2030-06-01', show='load', mark='line', x='snapshot', every={'snapshot': 'day'}, over={'snapshot': 'max'},

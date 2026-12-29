@@ -57,6 +57,8 @@ def _columns(
     tile: Tile, views: Mapping[str, pl.Schema], tables: Mapping[str, pl.Schema]
 ) -> pl.Schema | dict[str, pl.DataType] | str | None:
     """The columns *tile* may name, why there are none, or ``None`` for a view that is not among *views*."""
+    if tile.text is not None:
+        return pl.Schema()
     if tile.summary:
         return SUMMED
     if tile.show is None:
@@ -168,7 +170,7 @@ def read(project: Project, name: str, chosen: Mapping[str, Sequence[str]], *, ru
         ``labels`` with every label of each column that is no measure, in the
         order a chart lays them out and colours them, and ``tiles``, each with
         its ``rows`` or the ``problem`` that kept it from having any. A summary
-        has neither, because :mod:`workbench.effects` makes it. A tile of
+        has neither, because :mod:`workbench.effects` makes it, and no more has a text. A tile of
         an entry also has what was ``said`` of how its numbers were put
         together, and what there is to ``mind`` in them.
 
@@ -195,7 +197,8 @@ class _Page:
 
     def __init__(self, warehouse: Warehouse, dashboard: Dashboard) -> None:
         self.warehouse, self.dashboard = warehouse, dashboard
-        self.schemas = {_named(tile): self._schema(tile) for tile in dashboard.tiles}
+        self.tiles = [tile for tile in dashboard.tiles if tile.text is None]
+        self.schemas = {_named(tile): self._schema(tile) for tile in self.tiles}
         self.drawn = self._drawn()
         self.present = {column: self._present(column) for column in {**dashboard.filters, **self.drawn}}
         self.labels = {column: labelled(warehouse, column, present) for column, present in self.present.items()}
@@ -243,7 +246,7 @@ class _Page:
     def _drawn(self) -> dict[str, None]:
         """Every column a chart reads as labels: all but the number it draws, and a scale such as a time."""
         found = {}
-        for tile in self.dashboard.tiles:
+        for tile in self.tiles:
             schema = self.schemas[_named(tile)]
             if not (isinstance(schema, str) or _mismatch(tile.drawn, schema)):
                 found |= dict.fromkeys(_labelled(tile.drawn, schema))
@@ -258,7 +261,7 @@ class _Page:
 
     def draw(self, tile: Tile, filters: list[dict[str, Any]]) -> dict[str, Any]:
         """The rows of *tile*, or the problem that keeps it from having any."""
-        if tile.summary:
+        if tile.summary or tile.text is not None:
             return {}
         schema = self.schemas[_named(tile)]
         if isinstance(schema, str):

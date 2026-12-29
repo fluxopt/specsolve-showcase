@@ -2,7 +2,8 @@
 import { QueryClient, useMutation, useQuery } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 
-import { drafts, type Unsaved } from './drafts'
+import { drafts, type Stepped, type Unsaved } from './drafts'
+import { BLANK } from './view'
 
 export type Cell = string | number | boolean | null
 export type Row = Record<string, Cell>
@@ -82,9 +83,16 @@ export interface Dimension {
 /** How labels are put together: added up, averaged, or the highest or lowest of them. */
 export type How = 'sum' | 'mean' | 'max' | 'min'
 export type Mark = 'table' | 'bar' | 'grouped' | 'line' | 'area' | 'cells'
-/** A tile as a dashboard file has it: of a view by its columns, of an entry, whose value is the number drawn, or a summary. */
+/** Where a tile is on its board of 12 columns. What it leaves open is up to `grid.ts`. */
+export interface Place {
+  left: number | null
+  width: number | null
+  height: number | null
+}
+/** A tile as a dashboard file has it: of a view by its columns, of an entry, whose value is the number drawn, a summary or a text. */
 export interface Tile {
   title: string
+  text: string | null
   summary: 'figures' | 'differences' | null
   view: string | null
   show: string | null
@@ -99,6 +107,7 @@ export interface Tile {
   over: Record<string, How>
   unit: string
   description: string
+  place: Place
 }
 export type Labels = Record<string, Cell[]>
 /** A tile with its rows and, of an entry, what was done to its numbers, what there is to mind in them, and what they are in. */
@@ -253,7 +262,7 @@ export const useChanges = (since: 'HEAD' | 'main') =>
   useQuery({ queryKey: ['changes', since], queryFn: () => call<Changes | null>(`changes?since=${since}`), staleTime: 20_000 })
 
 const dashboard = (name: string, chosen: URLSearchParams) => call<Dashboard>(`dashboards/${encodeURIComponent(name)}?${chosen}`)
-const FIELDS = ['title', 'summary', 'view', 'show', 'mark', 'x', 'y', 'color', 'facet', 'at', 'range', 'every', 'over', 'unit', 'description'] as const
+const FIELDS = Object.keys(BLANK) as (keyof Tile)[]
 /** A tile as a file has it, without the rows it came with. */
 export const bare = (tile: Tile) => Object.fromEntries(FIELDS.map((field) => [field, tile[field]])) as unknown as Tile
 
@@ -277,11 +286,29 @@ export const useSaveBoard = () =>
 export const boardFile = (name: string) => `dashboards/${name}.yaml`
 const save = (name: string, board: Board) => call<{ digest: string }>(`dashboards/${name}`, post(board, 'PUT'))
 
-/** What was changed on a board and is not in its file yet: the title, and each tile by its place in the file. */
-export interface Draft extends Unsaved {
-  title: string
-  tiles: { was: number; title: string }[]
+/** A tile of a board that is being changed. */
+export interface Placed {
+  /** What it is told apart by while it moves. */
+  id: string
+  /** Its place in the file, of which it keeps the comments, or `null` where it is new. */
+  was: number | null
+  /** The tile of the file whose rows it draws, or `null` where it needs none. */
+  of: number | null
+  tile: Tile
 }
+/** What can be changed on a board in the page. */
+export interface Sketch {
+  title: string
+  description: string
+  tiles: Placed[]
+}
+/** What was changed on a board and is not in its file yet. */
+export type Draft = Stepped<Sketch>
+
+let last = 0
+/** A name for a new tile, which no other has. */
+export const another = () => `new ${++last}`
+export const placed = (tile: Tile, at: number): Placed => ({ id: `${at}`, was: at, of: at, tile: bare(tile) })
 
 /** Put a tile on a board that is there, in place of the one *at* or after the last, as the file is now. A draft of the board stays one. */
 export const usePin = () =>
@@ -295,8 +322,14 @@ export const usePin = () =>
       const { digest } = await save(name, { digest: board.digest, title: board.title, description: board.description, ...filed(board), tiles })
       const draft = drafts.get(boardFile(name)) as Draft | undefined
       if (draft?.digest !== board.digest) return
-      const added = tiles.length > board.tiles.length ? [{ was: tiles.length - 1, title: tile.title }] : []
-      const next: Draft = { ...draft, digest, tiles: [...draft.tiles, ...added] }
+      const pinned = (sketch: Sketch): Sketch => ({
+        ...sketch,
+        tiles:
+          tiles.length > board.tiles.length
+            ? [...sketch.tiles, placed(tile, tiles.length - 1)]
+            : sketch.tiles.map((one) => (one.of === at ? { ...one, tile: { ...tile, title: one.tile.title, description: one.tile.description, place: one.tile.place } } : one)),
+      })
+      const next: Draft = { ...draft, digest, past: draft.past.map(pinned), now: pinned(draft.now), next: draft.next.map(pinned) }
       drafts.set(boardFile(name), next)
     },
     onSettled: after(() => reread('dashboard')),

@@ -82,8 +82,10 @@ test('what was typed outlives a look at another tab, and a change of the file by
   await retype(page, 'expression: p <=', 'p <= total * avail', 'p <= 0.8 * total * avail')
   await page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'Explore' }).click()
   await expect(text(page)).toHaveCount(0)
+  const read = page.waitForResponse('**/api/model')
   await page.goBack()
   await expect(kept(page)).toContainText('are not in model.yaml yet')
+  await read
   const theirs = `${before}# somebody else\n`
   const digest = async () => ((await (await page.request.get('/api/model')).json()) as { digest: string }).digest
   expect((await page.request.put('/api/model', { data: { digest: await digest(), text: theirs } })).ok()).toBe(true)

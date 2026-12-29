@@ -7,7 +7,7 @@ import { Grid, Pivot } from './DataTable'
 import { change, label, short } from './format'
 import { Menu, Pick, Problems, Segment, Whole } from './parts'
 import { go, link } from './place'
-import { CHANNELS, closer, isLong, kindOf, labels, marks, moved, nameOf, onBoard, ranged, stepping, tileOf, type Channel, type Drawn, type Scope, type View } from './view'
+import { BLANK, CHANNELS, closer, isLong, kindOf, labels, marks, moved, nameOf, onBoard, ranged, stepping, tileOf, type Channel, type Drawn, type Scope, type View } from './view'
 import { figuresIn, useWorkspace } from './workspace'
 
 /** KaTeX loads with the first maths that is shown. Where it does not load, the maths is there as it is written. */
@@ -98,16 +98,17 @@ interface Drawable {
   pick?: (label: string) => void
   zoom?: (first: Cell, last: Cell) => void
   height?: number
+  fills?: 'wanted' | 'least'
   as?: string
 }
 
 /** The rows of a tile as its chart or its table with, under it, what was done to them; or the problem it has. */
-export function Drawing({ shown, labels, pick, zoom, height, as = shown.mark }: Drawable) {
+export function Drawing({ shown, labels, pick, zoom, height, fills, as = shown.mark }: Drawable) {
   const tile = useMemo(() => ('problem' in shown ? shown : { ...shown, unit: shown.unit || (shown.measured ?? '') }), [shown])
   if ('problem' in tile) return <Problems error={tile.problem} />
   return (
     <>
-      {as === 'table' ? <Pivot tile={tile} table={tile} labels={labels} /> : <TileChart tile={tile} table={tile} labels={labels} pick={pick} zoom={zoom} height={height} />}
+      {as === 'table' ? <Pivot tile={tile} table={tile} labels={labels} /> : <TileChart tile={tile} table={tile} labels={labels} pick={pick} zoom={zoom} height={height} fills={fills} />}
       {tile.said && <p className="note said">{tile.said}</p>}
       {tile.mind?.map((one) => (
         <p key={one} className="note mind">
@@ -292,7 +293,7 @@ function Pinning({ scope, view }: { scope: Scope; view: View }) {
   const save = useSaveBoard()
   const title = scope.entry.description || nameOf(view.show)
   const tile = (filters: Parameters<typeof onBoard>[1], like?: Tile) =>
-    onBoard({ ...tileOf(view, scope, like?.title ?? sentence(title)), unit: scope.entry.unit === null ? (like?.unit ?? '') : '', description: like?.description ?? '' }, filters)
+    onBoard({ ...tileOf(view, scope, like?.title ?? sentence(title)), unit: scope.entry.unit === null ? (like?.unit ?? '') : '', description: like?.description ?? '', place: like?.place ?? BLANK.place }, filters)
   const add = (name: string, index: number | null = null) =>
     pin.mutate({ name, at: index, of: (found) => tile(found.filters, index === null ? undefined : found.tiles[index]) }, { onSuccess: () => go(link('boards', name)) })
   const create = (words: string) => {

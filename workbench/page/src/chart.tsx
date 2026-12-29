@@ -28,6 +28,7 @@ import { createContext, use, useMemo, useRef, useState, type PointerEvent } from
 
 import type { Cell, Labels, Row, Table, Tile } from './api'
 import { label, quantity, tick } from './format'
+import { useSize } from './parts'
 import { moment } from './steps'
 
 const HUES = ['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red']
@@ -269,6 +270,8 @@ interface Charted {
   table: Table
   labels: Labels
   height?: number
+  /** Whether it takes the height that its box has, and how low the box may be: as it *wants* to be, or the *least* that can be read. */
+  fills?: 'wanted' | 'least'
   /** What a click on a label of the legend does; a legend that nothing follows from is text. */
   pick?: (label: string) => void
   /** What a drag over a scale does, given the first and the last step under it. */
@@ -276,7 +279,7 @@ interface Charted {
 }
 
 /** A tile's rows as its chart: one panel, or one per label of `facet`, every panel on the same scale. */
-export function TileChart({ tile: given, table, labels, height: tall, pick, zoom }: Charted) {
+export function TileChart({ tile: given, table, labels, height: tall, fills, pick, zoom }: Charted) {
   const named = use(Named)
   const drawing = useMemo(() => {
     const tile = drawn(given)
@@ -297,24 +300,51 @@ export function TileChart({ tile: given, table, labels, height: tall, pick, zoom
   const { tile } = frame
   if (table.rows.length === 0) return <p className="note">There is no row for this selection.</p>
   if (left === table.rows.length) return <p className="note">None of the {left} rows has a finite number to draw. The table has them.</p>
-  const height = heightOf(frame, panels.length, tall)
-  const wide = Math.min(panels.length, 3)
   return (
     <>
       {tile.mark === 'cells' ? <Ramp frame={frame} /> : tile.color !== null ? <Legend frame={frame} pick={pick} /> : null}
-      <div className="panels" style={{ '--n': wide } as React.CSSProperties}>
-        {panels.map(({ panel, plot, definition }) => (
-          <figure key={String(panel)}>
-            {panel !== null && <figcaption>{heading(tile.facet!, { [tile.facet!]: panel }, tile)}</figcaption>}
-            <Zoom frame={frame} plot={plot} zoom={zoom}>
-              <Chart definition={definition} height={height} ariaLabel={panel === null ? tile.title : `${tile.title}, ${label(panel, tile.every[tile.facet!])}`} />
-            </Zoom>
-          </figure>
-        ))}
-      </div>
+      <Panels frame={frame} count={panels.length} tall={tall} fills={fills}>
+        {(height) =>
+          panels.map(({ panel, plot, definition }) => (
+            <figure key={String(panel)}>
+              {panel !== null && <figcaption>{heading(tile.facet!, { [tile.facet!]: panel }, tile)}</figcaption>}
+              <Zoom frame={frame} plot={plot} zoom={zoom}>
+                <Chart definition={definition} height={height} ariaLabel={panel === null ? tile.title : `${tile.title}, ${label(panel, tile.every[tile.facet!])}`} />
+              </Zoom>
+            </figure>
+          ))
+        }
+      </Panels>
       {frame.of !== null && <p className="note">The {NAMES} largest of {frame.of} are drawn. The table has them all.</p>}
       {left > 0 && <p className="note">{left} rows have no finite number, and are in the table alone.</p>}
     </>
+  )
+}
+
+/** The least width of a panel, the height of its name and the gap under it, in pixels. The stylesheet has the last two too. */
+const [SLIM, NAME, BELOW] = [190, 22, 10]
+
+interface Paneled {
+  frame: Frame
+  count: number
+  tall?: number
+  fills?: 'wanted' | 'least'
+  /** The panels, each with a chart so many pixels high. */
+  children: (height: number) => React.ReactNode
+}
+/** Up to three panels beside each other, as many as there is room for. */
+function Panels({ frame, count, tall, fills, children }: Paneled) {
+  const [box, size] = useSize<HTMLDivElement>()
+  const across = size ? Math.max(1, Math.min(count, 3, Math.floor(size[0] / SLIM))) : 1
+  const down = Math.ceil(count / across)
+  const name = frame.tile.facet === null ? 0 : NAME
+  const wanted = fills === 'least' ? leastOf(frame) : heightOf(frame, count, tall)
+  const all = down * (wanted + name + BELOW) - BELOW
+  const height = fills && size ? Math.floor((Math.max(size[1], all) + BELOW) / down) - BELOW - name : wanted
+  return (
+    <div ref={box} className={fills ? 'panels fills' : 'panels'} style={{ '--n': across, minHeight: fills && all } as React.CSSProperties}>
+      {size && children(height)}
+    </div>
   )
 }
 
@@ -362,6 +392,12 @@ function heightOf({ tile, sideways, steps, down, kinds }: Frame, panels: number,
   }
   if (tile.mark === 'cells') return 48 + down.length * 34
   return panels > 1 ? Math.min(tall, panels > 3 ? 190 : 240) : tall
+}
+
+/** The lowest that a chart can still be read at. */
+function leastOf({ tile, sideways, steps, down, kinds }: Frame): number {
+  if (sideways) return 48 + steps.length * (tile.mark === 'grouped' ? Math.max(20, kinds.length * 10) : 20)
+  return tile.mark === 'cells' ? 48 + down.length * 20 : 110
 }
 
 /** Which colour is which. The labels that no colour is left for come last, after one grey mark for them all. */

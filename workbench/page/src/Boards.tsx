@@ -1,15 +1,14 @@
 /** The dashboards of the project: charts side by side, each a few lines of a file that this page can rewrite. */
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
-import { bare, boardFile, filed, useDashboard, useSaveBoard, useSolve, type Dashboard, type Draft, type Filter, type Shown } from './api'
-import { useDraft } from './drafts'
-import { Drawing, Unsolved } from './Explore'
+import { another, boardFile, filed, placed, useDashboard, useSaveBoard, useSolve, type Draft, type Filter, type Sketch, type Tile } from './api'
+import { redone, stepped, undone, useDraft } from './drafts'
+import { Unsolved } from './Explore'
 import { label } from './format'
-import { Kept, Pick, Problems, Segment, Whole } from './parts'
+import { Kept, Menu, Pick, Problems } from './parts'
 import { go, link, said } from './place'
-import { keep as query } from './Sql'
-import { Differences, KeyFigures } from './Summary'
-import { asked, nameOf, viewOf } from './view'
+import { Tiles } from './Tiles'
+import { BLANK } from './view'
 import { useWorkspace } from './workspace'
 
 export function Boards() {
@@ -36,53 +35,78 @@ function Board({ name }: { name: string }) {
   const one = chosen.getAll('scenario').filter((name) => cases.includes(name))
   const { data, error, isPlaceholderData } = useDashboard(name, said(chosen, 'scenario', one.length ? one : cases))
   const [draft, change] = useDraft<Draft>(boardFile(name))
+  const [added, setAdded] = useState<string | null>(null)
   const save = useSaveBoard()
+  const read = useMemo(() => data && { title: data.title, description: data.description, tiles: data.tiles.map(placed) }, [data])
+  const fits = draft?.digest === data?.digest
+  const current: Draft | null = draft && fits ? draft : data && read ? { digest: data.digest, past: [], now: read, next: [], of: null } : null
+  useUndo(() => current?.past.length && change(undone(current)), () => current?.next.length && change(redone(current)))
   if (error) return <Problems error={error} />
-  if (!data) return <p className="note">Reading the runs…</p>
-  const fits = draft?.digest === data.digest
-  const now: Draft = draft && fits ? draft : { digest: data.digest, title: data.title, tiles: data.tiles.map((tile, was) => ({ was, title: tile.title })) }
-  const swap = (at: number, by: number) => {
-    const tiles = [...now.tiles]
-    ;[tiles[at], tiles[at + by]] = [tiles[at + by]!, tiles[at]!]
-    change({ ...now, tiles })
+  if (!data || !current) return <p className="note">Reading the runs…</p>
+  const { now } = current
+  const edit = (next: Partial<Sketch>, of: string | null = null) => change(stepped(current, { ...now, ...next }, of))
+  const add = (tile: Partial<Tile>) => {
+    const id = another()
+    setAdded(id)
+    edit({ tiles: [...now.tiles, { id, was: null, of: null, tile: { ...BLANK, ...tile } }] }, `text of ${id}`)
   }
   const keep = () => {
-    const tiles = now.tiles.map(({ was, title }) => ({ was, tile: { ...bare(data.tiles[was]!), title } }))
-    save.mutate({ name, board: { digest: now.digest, title: now.title, description: data.description, ...filed(data), tiles } }, { onSuccess: () => change(null) })
+    const tiles = now.tiles.map(({ was, tile }) => ({ was, tile }))
+    save.mutate({ name, board: { digest: current.digest, title: now.title, description: now.description, ...filed(data), tiles } }, { onSuccess: () => change(null) })
   }
   return (
-    <>
+    <div className="board-page">
       <div className="head">
         <div className="grow">
           <h1>
-            <input className="title" aria-label="Title of the board" value={now.title} onChange={(event) => change({ ...now, title: event.target.value })} />
+            <input className="title" aria-label="Title of the board" value={now.title} onChange={(event) => edit({ title: event.target.value }, 'title')} />
           </h1>
-          <p className="lede">{data.description}</p>
+          <textarea className="lede" rows={1} aria-label="Description of the board" placeholder="What this board is for" value={now.description} onChange={(event) => edit({ description: event.target.value }, 'description')} />
         </div>
+        {current.past.length + current.next.length > 0 && (
+          <>
+            <button className="btn" disabled={!current.past.length} onClick={() => change(undone(current))}>
+              Undo
+            </button>
+            <button className="btn" disabled={!current.next.length} onClick={() => change(redone(current))}>
+              Redo
+            </button>
+          </>
+        )}
+        <Menu button="Add" className="btn">
+          {(close) => (
+            <>
+              <button onClick={() => (close(), go(link('explore', '', { case: cases })))}>A chart…</button>
+              <button onClick={() => (close(), add({ text: '' }))}>Text</button>
+              <button onClick={() => (close(), add({ title: 'Key figures', summary: 'figures' }))}>Key figures</button>
+              <button onClick={() => (close(), add({ title: 'What makes the difference', summary: 'differences' }))}>What makes the difference</button>
+            </>
+          )}
+        </Menu>
       </div>
-      {draft && <Kept file={boardFile(name)} fits={fits} save={save} keep={keep} discard={() => change(null)} />}
       <Filters filters={data.filters} />
-      <div className={isPlaceholderData ? 'board waiting' : 'board'}>
-        {now.tiles.map(({ was, title }, at) => {
-          const tile = data.tiles[was]
-          if (!tile) return null
-          return (
-            <TileCard
-              key={was}
-              tile={{ ...tile, title }}
-              at={was}
-              name={name}
-              board={data}
-              rename={(words) => change({ ...now, tiles: now.tiles.with(at, { was, title: words }) })}
-              earlier={at > 0 ? () => swap(at, -1) : undefined}
-              later={at < now.tiles.length - 1 ? () => swap(at, 1) : undefined}
-              remove={now.tiles.length > 1 ? () => change({ ...now, tiles: now.tiles.toSpliced(at, 1) }) : undefined}
-            />
-          )
-        })}
+      <div className={isPlaceholderData ? 'waiting' : undefined}>
+        <Tiles tiles={now.tiles} board={data} name={name} added={added} edit={(tiles, of) => edit({ tiles }, of)} />
       </div>
-    </>
+      {draft && draft.past.length > 0 && <Kept file={boardFile(name)} fits={fits} save={save} keep={keep} discard={() => change(null)} />}
+    </div>
   )
+}
+
+/** Ctrl+Z and Ctrl+Shift+Z, or as a Mac has them. In a field they are of the letters typed there, as everywhere. */
+function useUndo(undo: () => void, redo: () => void) {
+  useEffect(() => {
+    const press = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || (event.target as Element).closest('input, textarea')) return
+      const key = event.key.toLowerCase()
+      if (key !== 'z' && key !== 'y') return
+      event.preventDefault()
+      if (key === 'y' || event.shiftKey) redo()
+      else undo()
+    }
+    document.addEventListener('keydown', press)
+    return () => document.removeEventListener('keydown', press)
+  })
 }
 
 /** What the board is cut by. Which cases there are is ticked on the left, so of a board of one, only which of them. */
@@ -114,62 +138,6 @@ function Filters({ filters }: { filters: Filter[] }) {
         )
       })}
     </div>
-  )
-}
-
-interface Placed {
-  tile: Shown
-  /** Its place in the file. */
-  at: number
-  name: string
-  board: Dashboard
-  rename: (title: string) => void
-  earlier?: () => void
-  later?: () => void
-  remove?: () => void
-}
-
-/** One tile: its chart, with the numbers behind it one click away, and the way back to where it can be changed. */
-function TileCard({ tile, at, name, board, rename, earlier, later, remove }: Placed) {
-  const [as, setAs] = useState<'chart' | 'table'>('chart')
-  const { cases } = useWorkspace()
-  const wide = tile.facet !== null || tile.mark === 'table'
-  const open = () => {
-    if (tile.show === null) {
-      query({ sql: tile.view!, tile: bare(tile) })
-      go(link('sql'))
-      return
-    }
-    const found = viewOf(tile, board.filters)
-    go(link('explore', '', { ...asked(found.view, found.kept, found.cases.length ? found.cases : cases), from: `${name}:${at}` }))
-  }
-  return (
-    <section className={wide ? 'tile wide' : 'tile'} aria-label={tile.title}>
-      <header>
-        <input className="title" aria-label={`Title of ${tile.title}`} value={tile.title} onChange={(event) => rename(event.target.value)} />
-        {tile.mark !== 'table' && 'rows' in tile && (
-          <Segment of={[['chart', 'Chart'], ['table', 'Table']] as const} on={as} pick={setAs} name={`${tile.title} as`} />
-        )}
-        {!tile.summary && (
-          <button title={tile.show ? `Open ${nameOf(tile.show)} in the explorer` : `Open the view ${tile.view}`} onClick={open}>
-            Open
-          </button>
-        )}
-        <button aria-label={`Move ${tile.title} earlier`} title="Move earlier" disabled={!earlier} onClick={earlier}>
-          ←
-        </button>
-        <button aria-label={`Move ${tile.title} later`} title="Move later" disabled={!later} onClick={later}>
-          →
-        </button>
-        <button aria-label={`Remove ${tile.title}`} title={remove ? 'Remove' : 'A board keeps its last tile'} disabled={!remove} onClick={remove}>
-          ✕
-        </button>
-      </header>
-      {tile.description && <p className="note">{tile.description}</p>}
-      <Whole of={board} what="This tile">
-        {tile.summary === 'figures' ? <KeyFigures /> : tile.summary ? <Differences /> : <Drawing shown={tile} labels={board.labels} as={as === 'table' ? 'table' : tile.mark} height={230} />}
-      </Whole>
-    </section>
   )
 }
 

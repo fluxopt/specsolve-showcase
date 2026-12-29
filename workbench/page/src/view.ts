@@ -8,6 +8,12 @@
 import type { Cell, Dimension, Entry, Filter, How, Tile } from './api'
 import { finer, stepsOf, within, type Step } from './steps'
 
+/** A tile that says nothing yet. */
+export const BLANK: Tile = {
+  title: '', text: null, summary: null, view: null, show: null, mark: 'table', x: null, y: null, color: null, facet: null,
+  at: {}, range: {}, every: {}, over: {}, unit: '', description: '', place: { left: null, width: null, height: null },
+} // prettier-ignore
+
 export type Drawn = 'area' | 'line' | 'bar' | 'cells' | 'table'
 export type Channel = 'x' | 'color' | 'facet'
 export const CHANNELS: Channel[] = ['x', 'color', 'facet']
@@ -243,8 +249,8 @@ export function tileOf(view: View, scope: Scope, title = nameOf(view.show)): Til
   const mark = view.mark === 'bar' && view.color !== null && !stacks(view, scope) ? 'grouped' : view.mark!
   const cells = view.mark === 'cells'
   return {
-    title, summary: null, view: null, show: kindOf(scope.entry) === 'dual' ? view.show : nameOf(view.show), mark, x: view.x, y: cells ? view.color : null, color: cells ? null : view.color,
-    facet: view.facet, at, range, every, over: view.over, unit: '', description: '',
+    ...BLANK, title, show: kindOf(scope.entry) === 'dual' ? view.show : nameOf(view.show), mark, x: view.x, y: cells ? view.color : null, color: cells ? null : view.color,
+    facet: view.facet, at, range, every, over: view.over,
   } // prettier-ignore
 }
 

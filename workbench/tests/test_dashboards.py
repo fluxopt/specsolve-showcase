@@ -117,6 +117,15 @@ def test_every_project_has_an_overview_that_comes_first(pathway, solved):
     assert not any({'rows', 'problem'} & tile.keys() for tile in found['tiles']), 'a summary is asked for on its own'
 
 
+def test_a_text_stands_among_the_others_and_has_no_rows(pathway, solved):
+    tiles = '{text: "# Why"}, {title: All, summary: figures}, {title: CO2, show: emissions, mark: line, x: year, color: scenario}'
+    project = pathway({'dashboards/mine.yaml': f'title: Mine\nfilters: {{scenario: many}}\ntiles: [{tiles}]'})
+    found = read(project, solved[1], 'mine', scenario=['base'])
+    assert [{'rows', 'problem'} & tile.keys() for tile in found['tiles']] == [set(), set(), {'rows'}]
+    assert found['tiles'][0]['text'] == '# Why'
+    assert len(found['filters'][0]['options']) == 5, 'the text takes nothing from what the others are cut by'
+
+
 def test_a_dashboard_there_is_none_of(solved):
     project, runs = solved
     with pytest.raises(

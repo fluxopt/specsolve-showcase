@@ -36,6 +36,12 @@ def test_what_a_sweep_goes_along_has_a_unit_too(pathway, capsys):
     )
 
 
+def test_a_text_and_a_place_are_no_problem(pathway, capsys):
+    tiles = '{text: "# Why", place: {left: 8}}, {title: T, view: headline, place: {left: 2, width: 10, height: 9}}'
+    board = f'title: M\nfilters: {{scenario: many}}\ntiles: [{tiles}]'
+    assert checked(pathway({'dashboards/mine.yaml': board}), capsys) == []
+
+
 def test_a_single_solve_with_dates_and_a_relation_has_no_problem(dispatch, capsys):
     assert checked(dispatch({'views/out.sql': 'select time, unit, value from p'}), capsys) == []
 
@@ -77,9 +83,14 @@ def test_a_single_solve_with_dates_and_a_relation_has_no_problem(dispatch, capsy
         pytest.param({'scenarios/base.yaml': 'levers: {co2_policy: strict}'}, "scenarios/base.yaml: lever 'co2_policy' is 'strict'. project.yaml lets it be: none, tightening", id='scenario: a value that is no choice'),
         pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: nope}]'}, 'dashboards/mine.yaml: tiles.0: views/nope.sql does not exist', id='tile: no such view'),
         pytest.param({'dashboards/mine.yaml': 'title: Mine\ntiles: [{title: T, view: capacity, mark: line, x: period, y: mw}]'}, "tiles.0: x: views/capacity.sql returns no column 'period'. It returns: scenario, year, generator, mw", id='tile: no such column'),
-        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T}]'}, "tiles.0: a tile names a view, an entry of the spec as 'show', or a 'summary', and one of them alone", id='tile: of nothing'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T}]'}, "tiles.0: a tile names a view, an entry of the spec as 'show', a 'summary' or a 'text', and one of them alone", id='tile: of nothing'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, summary: figures, view: headline}]'}, 'and one of them alone', id='tile: of two things'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, summary: figures, x: cost}]'}, "tiles.0: a summary is laid out by the page, so leave 'x' out", id='tile: a summary that says how it is drawn'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{text: Hello, mark: line}]'}, "tiles.0: a text is laid out by the page, so leave 'mark' out", id='tile: a text that says how it is drawn'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{text: ""}]'}, 'tiles.0.text: String should have at least 1 character', id='tile: an empty text'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{view: headline}]'}, 'tiles.0: a tile has a title, unless it is a text', id='tile: no title'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: headline, place: {left: 8, width: 6}}]'}, 'tiles.0.place: 8 columns on the left and 6 of its own are more than the 12 there are', id='tile: off the board'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: headline, place: {height: 0}}]'}, 'tiles.0.place.height: Input should be greater than or equal to 1', id='tile: no height'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, summary: totals}]'}, "tiles.0.summary: Input should be 'figures' or 'differences'", id='tile: no such summary'),
         pytest.param({'project.yaml': SETTINGS + 'reference: today'}, 'project.yaml: reference: scenarios/today.yaml does not exist', id='reference: no such scenario'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, view: capacity, at: {year: 2030}}]'}, "tiles.0: 'at', 'range', 'every' and 'over' go with 'show'", id='tile: a view held at a label'),
@@ -88,7 +99,7 @@ def test_a_single_solve_with_dates_and_a_relation_has_no_problem(dispatch, capsy
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, every: {day: 2}}]'}, "tiles.0: 'every' cuts 'day' into steps to draw, so name it as x, y, color or facet", id='tile: steps of what is not drawn'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, range: {hour: [noon, 14]}}]'}, "tiles.0: range: 'noon' is not a number, which the labels of 'hour' are", id='tile: a range of no number'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, range: {day: [winter, summer]}}]'}, "tiles.0: range: the labels of 'day' are names, in no order of size. Keep some of them with 'at'", id='tile: a range of names'),
-        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, range: {hour: [3]}}]'}, 'tiles.0.range: ', id='tile: a range with one end'),
+        pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, over: {day: sum}, range: {hour: [3]}}]'}, 'tiles.0.range.hour: ', id='tile: a range with one end'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: p, mark: line, x: hour, color: scenario, facet: generator, at: {year: 2030}, range: {day: [a, b]}, at: {day: winter}}]'}, "tiles.0: 'at' and 'range' both say which labels of 'day' to keep. Name one of them", id='tile: held and ranged'),
         pytest.param({'dashboards/mine.yaml': 'title: M\ntiles: [{title: T, show: emissions, mark: line, x: year, over: {scenario: sum}}]'}, 'tiles.0: scenarios are alternatives, so they do not add up', id='tile: scenarios added up'),
         pytest.param({'project.yaml': 'levers: {demand_outlook: {default: reference}, solar_cost: {default: 1.0}, co2_policy: {default: none}}\nsweep: {each: label, dim: year, carry: {existing: total}}\nweights: {year: weight}'}, "project.yaml: weights: the spec has no dimension 'year'", id='weights: the sweep'),

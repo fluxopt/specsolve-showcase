@@ -144,8 +144,34 @@ class Settings(_File):
         return self.units.get(table if table.startswith('dual.') else table.partition('.')[2])
 
 
+class Place(_File):
+    """Where a tile is on its board, which is 12 columns wide.
+
+    A tile left out of it stands beside the one before it where there is room,
+    and is as high as what is in it. How far down it is follows from the tiles
+    before it: every tile goes up as far as it can.
+
+    Attributes:
+        left: How many columns are left of it.
+        width: How many columns it takes.
+        height: How many rows it takes.
+    """
+
+    left: Annotated[StrictInt, Field(ge=0, lt=12)] | None = None
+    width: Annotated[StrictInt, Field(ge=1, le=12)] | None = None
+    height: Annotated[StrictInt, Field(ge=1, le=300)] | None = None
+
+    @model_validator(mode='after')
+    def _fits(self) -> Self:
+        if (self.left or 0) + (self.width or 0) > 12:
+            raise ValueError(
+                f'{self.left} columns on the left and {self.width} of its own are more than the 12 there are'
+            )
+        return self
+
+
 class Tile(_File):
-    """One view, or one entry of the spec, as a table or a chart, or a summary of what tells the scenarios apart.
+    """One view, or one entry of the spec, as a table or a chart, a summary of what tells the scenarios apart, or a text.
 
     A chart names columns. ``bar`` stacks what ``color`` tells apart and lies on
     its side where ``y`` is text, ``grouped`` puts it side by side, and
@@ -164,9 +190,13 @@ class Tile(_File):
     With ``summary``, it is one the page knows how to make: ``figures``, the key
     figures of every scenario side by side, or ``differences``, what each of the
     others sets and does otherwise than the first.
+
+    With ``text``, it is what somebody wrote, in Markdown, and needs no title.
+    ``place`` says where a tile of any kind is, and how large.
     """
 
-    title: str
+    title: str = ''
+    text: Annotated[str, Field(min_length=1)] | None = None
     summary: Literal['figures', 'differences'] | None = None
     view: str | None = None
     show: str | None = None
@@ -181,6 +211,7 @@ class Tile(_File):
     over: dict[str, Literal['sum', 'mean', 'max', 'min']] = {}
     unit: str = ''
     description: str = ''
+    place: Place = Field(default_factory=Place)
 
     @property
     def drawn(self) -> Self:
@@ -195,14 +226,16 @@ class Tile(_File):
 
     @model_validator(mode='after')
     def _named(self) -> Self:
-        if [self.summary, self.view, self.show].count(None) != 2:
+        if [self.text, self.summary, self.view, self.show].count(None) != 3:
             raise ValueError(
-                "a tile names a view, an entry of the spec as 'show', or a 'summary', and one of them alone"
+                "a tile names a view, an entry of the spec as 'show', a 'summary' or a 'text', and one of them alone"
             )
-        if self.summary and (
-            more := self.model_dump(exclude_defaults=True).keys() - {'title', 'summary', 'description'}
-        ):
-            raise ValueError(f"a summary is laid out by the page, so leave '{min(more)}' out")
+        if not self.title and self.text is None:
+            raise ValueError('a tile has a title, unless it is a text')
+        if made := next((kind for kind in ('summary', 'text') if getattr(self, kind) is not None), None):
+            more = self.model_dump(exclude_defaults=True).keys() - {'title', 'description', 'place', made}
+            if more:
+                raise ValueError(f"a {made} is laid out by the page, so leave '{min(more)}' out")
         if self.show is None and (self.at or self.over or self.range or self.every):
             raise ValueError("'at', 'range', 'every' and 'over' go with 'show'. Narrow a view in its query")
         if self.show is not None and getattr(self, self._implied) is not None:
@@ -343,7 +376,7 @@ class Project:
             raise ProjectError(f'{where} is not YAML: {error}') from error
         except ValidationError as error:
             at = {
-                '.'.join(str(part) for part in e['loc'][:3]): e['msg'].removeprefix('Value error, ')
+                '.'.join(str(part) for part in e['loc'][:4]): e['msg'].removeprefix('Value error, ')
                 for e in error.errors()
             }
             raise ProjectError(*(f'{where}: {key}: {message}' for key, message in at.items())) from error
