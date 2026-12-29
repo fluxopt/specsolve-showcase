@@ -1,0 +1,4 @@
+position,generator,co2_t_per_mwh,standing_mw
+1,solar,0.0,0.0
+2,wind,0.0,0.0
+3,gas,0.4,60.0

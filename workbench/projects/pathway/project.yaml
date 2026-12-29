@@ -1,0 +1,8 @@
+# The values a scenario may set. A binding reads one as $name.
+levers:
+  demand_outlook: {default: reference, description: "which outlook in data/demand_outlook.csv demand follows"}
+  solar_cost: {default: 1.0, description: "what solar costs to build, as a multiple of data/build_cost.csv"}
+  co2_policy: {default: none, description: "which policy in data/co2_cap.csv caps emissions; none leaves them free"}
+
+# One solve per investment period. Each inherits the fleet the last one left standing.
+sweep: {each: label, dim: year, carry: {existing: total}}

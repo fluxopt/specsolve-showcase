@@ -1,0 +1,2 @@
+description: solar builds at 60% of the reference cost
+levers: {solar_cost: 0.6}

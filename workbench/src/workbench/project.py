@@ -1,0 +1,168 @@
+"""A project folder: the spec, the data, the bindings between them, and the scenarios.
+
+    project.yaml       the levers, the sweep and the solver
+    model.yaml         the spec, in mathspec's language
+    patches/*.yaml     changes to the spec, laid over it by the scenarios that name them
+    data/*             raw tables, csv or parquet
+    bindings/*         one query per name the spec declares, .sql or .py
+    scenarios/*.yaml   levers and patches, by name
+    views/*.sql        queries over the runs
+
+Everything here is a text file or a table, so the folder is what a team versions.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from functools import cached_property
+from pathlib import Path
+from typing import Any
+
+import mathspec
+import yaml
+from mathspec.errors import MathSpecError
+from mathspec.spec import Spec
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, ValidationError
+
+type Value = StrictBool | StrictInt | StrictFloat | StrictStr
+
+
+class ProjectError(Exception):
+    """What is wrong in a project folder, one problem per line.
+
+    Attributes:
+        problems: Each problem, starting with the file it is in.
+    """
+
+    def __init__(self, *problems: str) -> None:
+        super().__init__('\n'.join(problems))
+        self.problems = list(problems)
+
+
+class _File(BaseModel):
+    model_config = ConfigDict(extra='forbid', frozen=True)
+
+
+class Lever(_File):
+    """A value the bindings read as ``$name``, and a scenario may set."""
+
+    default: Value
+    description: str = ''
+
+
+class Solver(_File):
+    """Which solver runs, and the options it gets."""
+
+    name: str = 'highs'
+    options: dict[str, Any] = {}
+
+
+class Scenario(_File):
+    """What one scenario changes: levers it sets, and patches it lays over the spec, in order."""
+
+    description: str = ''
+    levers: dict[str, Value] = {}
+    patches: list[str] = []
+
+
+class Settings(_File):
+    """``project.yaml``. ``sweep`` is a specsolve axis as plain data; without one, a run is a single solve."""
+
+    levers: dict[str, Lever] = {}
+    sweep: dict[str, Any] | None = None
+    solver: Solver = Field(default_factory=Solver)
+
+
+@dataclass(frozen=True)
+class Case:
+    """A scenario with every lever settled: what a run answers.
+
+    Attributes:
+        label: The scenario's name, then each lever set on top of it, as ``base solar_cost=0.7``.
+        spec: The spec with the scenario's patches laid over it.
+        levers: Every lever the project declares, with the value this case gives it.
+    """
+
+    label: str
+    spec: Spec
+    levers: Mapping[str, Value]
+
+
+class Project:
+    """A project folder, read when asked and never written to."""
+
+    def __init__(self, root: str | Path) -> None:
+        self.root = Path(root).resolve()
+        if not (self.root / 'project.yaml').is_file():
+            raise ProjectError(f'{self.root} has no project.yaml, so it is not a project folder')
+
+    @cached_property
+    def settings(self) -> Settings:
+        return self._read(self.root / 'project.yaml', Settings)
+
+    @cached_property
+    def scenarios(self) -> dict[str, Scenario]:
+        files = sorted((self.root / 'scenarios').glob('*.yaml'))
+        if not files:
+            raise ProjectError('scenarios/ has no scenario. Write scenarios/base.yaml; it may be empty')
+        return {file.stem: self._read(file, Scenario) for file in files}
+
+    @cached_property
+    def views(self) -> dict[str, str]:
+        """The queries under ``views/``, by name."""
+        return {file.stem: file.read_text() for file in sorted((self.root / 'views').glob('*.sql'))}
+
+    def case(self, scenario: str, changes: Mapping[str, Value] | None = None) -> Case:
+        """The scenario, with *changes* to its levers on top.
+
+        Raises:
+            ProjectError: A scenario or a lever the project does not declare, a
+                value of another type than the lever's default, or a spec that
+                does not load.
+        """
+        if scenario not in self.scenarios:
+            raise ProjectError(
+                f'scenarios/{scenario}.yaml does not exist. The scenarios are: {", ".join(self.scenarios)}'
+            )
+        chosen, changes = self.scenarios[scenario], changes or {}
+        levers = {name: lever.default for name, lever in self.settings.levers.items()}
+        for name, value in [*chosen.levers.items(), *changes.items()]:
+            levers[name] = self._settled(name, value, f'scenarios/{scenario}.yaml')
+        label = ' '.join([scenario, *(f'{name}={levers[name]}' for name in sorted(changes))])
+        return Case(label, self._spec(chosen.patches), levers)
+
+    def _settled(self, name: str, value: Value, where: str) -> Value:
+        """*value* in the type of the lever's default, a whole number passing for a float."""
+        if name not in self.settings.levers:
+            declared = ', '.join(self.settings.levers) or 'none'
+            raise ProjectError(f"{where}: project.yaml declares no lever '{name}'. The levers are: {declared}")
+        default = self.settings.levers[name].default
+        if isinstance(default, float) and type(value) is int:
+            return float(value)
+        if type(value) is not type(default):
+            raise ProjectError(
+                f"{where}: lever '{name}' is {value!r}, and its default in project.yaml is {default!r}. "
+                f'Write a {type(default).__name__}'
+            )
+        return value
+
+    def _spec(self, patches: list[str]) -> Spec:
+        files = [self.root / 'patches' / f'{name}.yaml' for name in patches]
+        if missing := [file.name for file in files if not file.is_file()]:
+            raise ProjectError(f'patches/{missing[0]} does not exist, and a scenario names it')
+        try:
+            return mathspec.override(self.root / 'model.yaml', files)
+        except (MathSpecError, FileNotFoundError) as error:
+            named = ' with '.join(['model.yaml', *(f'patches/{file.name}' for file in files)])
+            raise ProjectError(f'{named}: {error}') from error
+
+    def _read[F: _File](self, file: Path, model: type[F]) -> F:
+        where = file.relative_to(self.root)
+        try:
+            return model.model_validate(yaml.safe_load(file.read_text()) or {})
+        except yaml.YAMLError as error:
+            raise ProjectError(f'{where} is not YAML: {error}') from error
+        except ValidationError as error:
+            at = {'.'.join(str(part) for part in e['loc'][:3]): e['msg'] for e in error.errors()}
+            raise ProjectError(*(f'{where}: {key}: {message}' for key, message in at.items())) from error

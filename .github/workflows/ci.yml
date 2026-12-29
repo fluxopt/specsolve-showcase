@@ -45,3 +45,26 @@ jobs:
       - run: uv run python -m tools.wasm_bundle site/dist/session-app
       - run: uv run marimo export html-wasm notebooks/session.py -o site/dist/session-edit --mode edit --execute --no-sandbox
       - run: uv run python -m tools.wasm_bundle site/dist/session-edit
+
+  workbench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: workbench
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest
+      # The project as committed, from its folder, as a person runs it.
+      - run: uv run workbench check
+        working-directory: workbench/projects/pathway
+      - run: uv run workbench run
+        working-directory: workbench/projects/pathway
+      - run: uv run workbench query headline
+        working-directory: workbench/projects/pathway

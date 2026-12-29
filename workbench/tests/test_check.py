@@ -1,0 +1,87 @@
+"""Every mistake in a project folder is found before anything is solved, and named by its file."""
+
+import json
+from pathlib import Path
+
+import pytest
+from conftest import PATHWAY
+
+from workbench import Project
+from workbench.cli import main
+
+
+def checked(project: Project, capsys: pytest.CaptureFixture) -> list[dict]:
+    """What ``workbench check --json`` reports, which exits 1 where it reports anything."""
+    try:
+        main(['check', '--project', str(project.root), '--json'])
+        code = 0
+    except SystemExit as stop:
+        code = stop.code
+    report = json.loads(capsys.readouterr().out)
+    assert code == (1 if report['problems'] else 0), 'the exit code says whether the project holds'
+    return report['problems']
+
+
+def test_the_project_as_committed_has_no_problem(capsys):
+    assert checked(Project(PATHWAY), capsys) == []
+
+
+def test_a_single_solve_with_dates_and_a_relation_has_no_problem(dispatch, capsys):
+    assert checked(dispatch({'views/out.sql': 'select time, unit, value from p'}), capsys) == []
+
+
+@pytest.mark.parametrize(
+    ('files', 'message'),
+    [
+        pytest.param({'bindings/rate.sql': None}, "bindings/rate.sql does not exist, and model.yaml declares 'rate'", id='missing'),
+        pytest.param({'bindings/rate.sql': 'select generator as tech, 1.0 as value from raw.technology'}, 'bindings/rate.sql: returns the columns tech, value. It has to return generator, value', id='wrong column'),
+        pytest.param({'bindings/rate.sql': 'select generator, generator as value from raw.technology'}, "bindings/rate.sql: column 'value' is String, and model.yaml declares it as float", id='wrong type'),
+        pytest.param({'bindings/rate.sql': 'select generator, co2 as value from raw.technology'}, 'Referenced column "co2" not found', id='no such raw column'),
+        pytest.param({'bindings/rate.sql': 'select generator, 1.0 as value from raw.technologies'}, 'technologies does not exist', id='no such raw table'),
+        pytest.param({'bindings/rate.sql': 'select generator, $rate as value from raw.technology'}, '$rate is no lever in project.yaml', id='no such lever in a binding'),
+        pytest.param({'bindings/rate.sql': 'selec 1'}, 'syntax error', id='not SQL'),
+        pytest.param({'bindings/rate.sql': "copy (select 1) to 'x.csv'"}, 'Write one SELECT', id='a write'),
+        pytest.param({'bindings/rate.sql': 'select 1; select 2'}, 'Write one SELECT', id='two statements'),
+        pytest.param({'bindings/rate.sql': "select content as generator, 1.0 as value from read_text('/etc/hostname')"}, 'Cannot access file', id='a file outside data'),
+        pytest.param({'bindings/generator.sql': 'select generator from raw.technology'}, "the query needs an 'order by'", id='labels in no order'),
+        pytest.param({'bindings/rate.py': 'def rate(raw, levers): ...'}, 'bindings/rate is both .py and .sql. Keep one', id='bound twice'),
+        pytest.param({'data/technology.parquet': ''}, 'data/technology is both .csv and .parquet. Keep one', id='a raw table twice'),
+        pytest.param({'data/weather.parquet': 'not parquet'}, 'data/weather.parquet: Invalid Input Error', id='a raw file that does not read'),
+        pytest.param({'bindings/avail.py': "def avail(raw, levers): return raw['weather']"}, "bindings/avail.py: 'weather'", id='polars raises'),
+        pytest.param({'bindings/avail.py': "def avail(raw, levers): return raw['capacity_factor']"}, 'bindings/avail.py: returns the columns day, hour, solar, wind', id='polars returns other columns'),
+        pytest.param({'bindings/rates.sql': 'select 1'}, "bindings/rates: no scenario's spec declares 'rates'", id='a binding of nothing'),
+        pytest.param({'views/fleet.sql': 'select capacity from total'}, 'views/fleet.sql: Binder Error: Referenced column "capacity" not found', id='view: no such column'),
+        pytest.param({'views/fleet.sql': 'select value from totals'}, 'totals does not exist', id='view: no such quantity'),
+        pytest.param({'views/fleet.sql': 'from fleet'}, 'views/fleet.sql reads itself', id='view: reads itself'),
+        pytest.param({'views/fleet.sql': 'delete from total'}, 'Write one SELECT', id='view: a write'),
+        pytest.param({'scenarios/base.yaml': 'levers: {solar: 1.0}'}, "scenarios/base.yaml: project.yaml declares no lever 'solar'", id='scenario: no such lever'),
+        pytest.param({'scenarios/base.yaml': 'levers: {solar_cost: cheap}'}, "lever 'solar_cost' is 'cheap', and its default in project.yaml is 1.0. Write a float", id='scenario: wrong type'),
+        pytest.param({'scenarios/base.yaml': 'lever: {}'}, 'scenarios/base.yaml: lever: Extra inputs are not permitted', id='scenario: no such key'),
+        pytest.param({'scenarios/base.yaml': 'patches: [none]'}, 'patches/none.yaml does not exist', id='scenario: no such patch'),
+        pytest.param({'patches/no_new_gas.yaml': 'constraints: {no_new_gas: {dims: [generator], expression: built <= 0}}'}, 'model.yaml with patches/no_new_gas.yaml:', id='a patch that does not load'),
+        pytest.param({'project.yaml': 'levers: {solar_cost: {}}'}, 'project.yaml: levers.solar_cost.default: Field required', id='a lever without a default'),
+    ],
+)  # fmt: skip
+def test_a_mistake_is_named_by_its_file(pathway, capsys, files: dict, message: str):
+    problems = checked(pathway(files), capsys)
+    assert any(message in one['problem'] for one in problems), f'{message!r} is not among {problems}'
+
+
+def test_a_problem_of_one_scenario_names_it(pathway, capsys):
+    project = pathway({'patches/no_new_gas.yaml': 'parameters: {limit: {dims: []}}'})
+    (problem,) = checked(project, capsys)
+    assert problem['problem'].startswith('bindings/limit.sql does not exist')
+    assert problem['scenarios'] == ['no_new_gas'], 'the other scenarios have no such parameter'
+
+
+def test_a_check_writes_nothing(pathway, capsys):
+    project = pathway({})
+    before = {file: file.stat().st_mtime_ns for file in project.root.rglob('*')}
+    checked(project, capsys)
+    after = {file: file.stat().st_mtime_ns for file in project.root.rglob('*')}
+    assert after.keys() == before.keys(), 'no run folder and no other file appears'
+
+
+def test_a_folder_without_a_project_file_is_refused(tmp_path: Path):
+    with pytest.raises(SystemExit, match=r'has no project\.yaml'):
+        main(['check', '--project', str(tmp_path)])

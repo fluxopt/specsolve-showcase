@@ -1,0 +1,9 @@
+outlook,year,factor
+reference,2030,1.0
+reference,2035,1.2
+reference,2040,1.4
+reference,2045,1.6
+high,2030,1.0
+high,2035,1.35
+high,2040,1.7
+high,2045,2.1

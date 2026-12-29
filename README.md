@@ -316,6 +316,14 @@ been asked for. Keeping the second thing is a run registry, and a run registry
 is a table about people and process rather than about the model — it is not in
 this repository and it is not in specsolve.
 
+## The workbench
+
+[`workbench/`](workbench/) is the next version of this showcase, and is growing
+beside it. It runs the same pathway from a project folder, where SQL files turn
+raw tables into the model's data, a scenario is a few lines of YAML, and one
+query spans every run. It has its own environment and a newer specsolve, and
+nothing above depends on it.
+
 ## What it is not
 
 There is no authentication, no container and no database. Each would sit on the

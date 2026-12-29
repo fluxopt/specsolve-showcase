@@ -1,0 +1,6 @@
+constraints:
+  no_new_gas:
+    description: no gas capacity is added
+    dims: [generator]
+    where: generator == 'gas'
+    expression: build <= 0

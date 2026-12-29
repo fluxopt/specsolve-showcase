@@ -1,0 +1,2 @@
+description: a CO2 cap that tightens every period
+levers: {co2_policy: tightening}

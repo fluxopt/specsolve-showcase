@@ -1,0 +1,41 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "workbench"
+version = "0.1.0"
+description = "Run a specsolve model from a project folder: SQL bindings, scenarios, stored runs and SQL over the results."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "duckdb>=2.0",
+    "mathspec>=0.4,<0.5",
+    "polars>=2.0",
+    "pyarrow>=17",
+    "pydantic>=2.1",
+    "pyyaml>=6.0",
+    "specsolve>=0.13,<0.14",
+]
+
+[project.scripts]
+workbench = "workbench.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-xdist>=3.6", "ruff>=0.12"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/workbench"]
+
+[tool.pytest.ini_options]
+# ../src: the solve job this project folder has to match, row for row.
+pythonpath = ["tests", "../src"]
+testpaths = ["tests"]
+addopts = "-n auto"
+
+[tool.ruff]
+extend = "../pyproject.toml"
+
+[tool.ruff.lint.per-file-ignores]
+"src/workbench/cli.py" = ["T20"]
