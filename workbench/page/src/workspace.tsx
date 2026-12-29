@@ -5,7 +5,7 @@ import { refresh, useEntries, useFigures, useJobs, useProject, useRuns, useStatu
 import type { Cell, Dimension, Entry, Job, Project, Run, Status, Table } from './api'
 import { Problems } from './parts'
 import { go, link, said, usePlace, type Place } from './place'
-import { arranged, asked, kindOf, named, settled, viewIn, type Scope, type View } from './view'
+import { arranged, asked, kindOf, named, settled, viewIn, type Kept, type Scope, type View } from './view'
 
 /** A scenario of the project, or one that was tried with other levers. */
 export interface Case {
@@ -25,8 +25,9 @@ interface Workspace {
   /** The cases that are ticked, all of them with an answer. */
   cases: string[]
   setCases: (cases: string[]) => void
-  keep: Record<string, string[]>
-  setKeep: (dim: string, labels: string[]) => void
+  kept: Kept
+  /** Keep a part of every quantity, and draw it as the view is, or as *view* has it. */
+  setKept: (kept: Kept, view?: View | null) => void
   entries: Entry[]
   dims: Record<string, Dimension>
   /** What the explorer is on, `null` before the model is read or where nothing is solved. */
@@ -81,19 +82,19 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const dims = Object.fromEntries(entries.data.dimensions.map((dim) => [dim.name, dim]))
   const chosen = viewIn(place.asked)
   const entry = chosen.view ? named(entries.data.entries, chosen.view.show) : richest(entries.data.entries)
-  const scope = entry && cases.length ? { entry, dims, cases, keep: chosen.keep } : null
+  const scope = entry && cases.length ? { entry, dims, cases, ...chosen.kept } : null
   const view = scope && viewed(chosen.view, scope)
-  const show = (next: View | null, keep: Record<string, string[]>, some = cases, quietly = false) => {
+  const show = (next: View | null, kept: Kept, some = cases, quietly = false) => {
     const from = place.asked.get('from')
-    go(link('explore', '', { ...asked(next, keep, some), ...(from && next?.show === view?.show && { from }) }), quietly)
+    go(link('explore', '', { ...asked(next, kept, some), ...(from && next?.show === view?.show && { from }) }), quietly)
   }
   const workspace: Workspace = {
     place, project: project.data, known, cases, setCases, entries: entries.data.entries, dims, scope, view, figures,
-    keep: chosen.keep,
-    setKeep: (dim, labels) => show(view, { ...chosen.keep, [dim]: labels }),
-    setView: (next, quietly) => show(next, chosen.keep, cases, quietly),
+    kept: chosen.kept,
+    setKept: (kept, next = view) => show(next, kept),
+    setView: (next, quietly) => show(next, chosen.kept, cases, quietly),
     to: (table, some = cases) =>
-      link('explore', '', asked({ show: table, mark: null, x: null, color: null, facet: null, at: view?.at ?? {}, over: {} }, chosen.keep, some)),
+      link('explore', '', asked({ show: table, mark: null, x: null, color: null, facet: null, at: view?.at ?? {}, over: {}, every: {} }, chosen.kept, some)),
     await: (label) => void awaited.current.add(label),
   } // prettier-ignore
   return <Context value={workspace}>{children}</Context>

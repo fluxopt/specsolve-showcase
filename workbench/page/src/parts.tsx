@@ -1,5 +1,5 @@
 /** The small pieces every part of the page is made of. */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Component, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import type { Case } from './workspace'
 
@@ -13,6 +13,36 @@ export function Problems({ error }: { error: unknown }) {
       ))}
     </div>
   )
+}
+
+interface Parted {
+  /** What the part is made of. Another one is a new try. */
+  of: unknown
+  /** What it is called, to say which one stopped. */
+  what: string
+  className?: string
+  children: ReactNode
+}
+/** A part of the page that stops alone, where it cannot draw what it was given. */
+export class Whole extends Component<Parted, { error: Error | null; of: unknown }> {
+  override state = { error: null, of: this.props.of }
+  static getDerivedStateFromError = (error: Error) => ({ error })
+  static getDerivedStateFromProps = ({ of }: Parted, state: { of: unknown }) => (Object.is(of, state.of) ? null : { of, error: null })
+  override render() {
+    const { what, className, children } = this.props
+    const error = this.state.error as Error | null
+    if (!error) return <div className={className}>{children}</div>
+    return (
+      <div className="problems" role="alert">
+        <p>
+          {what} could not be drawn. The rest of the page still works. ({error.message})
+        </p>
+        <button className="plain" onClick={() => this.setState({ error: null })}>
+          Try again
+        </button>
+      </div>
+    )
+  }
 }
 
 const TONES = { good: '✓', warning: '!', critical: '✕', quiet: '○' }

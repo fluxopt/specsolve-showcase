@@ -16,7 +16,7 @@ const lines = (page: Page, hue: string) => page.locator(`main svg path[stroke="v
 /** Move a dimension to another place by its menu. */
 async function move(page: Page, dim: string, to: string) {
   await page.locator('.chip').filter({ hasText: new RegExp(`^${dim}`) }).click()
-  await page.getByRole('button', { name: to, exact: true }).click()
+  await page.locator('.pop').getByRole('button', { name: to }).click()
 }
 /** The refusal of a request is an answer here, which the browser logs as an error of its own. */
 const expectRefusal = (page: Page) => page.removeAllListeners('console')
@@ -31,10 +31,10 @@ test('a quantity is found, and turned by moving its dimensions', async ({ page }
   await expect(page.getByRole('heading', { name: 'total', level: 1 })).toBeVisible()
   await expect(well(page, 'Panels')).toContainText('scenario')
   await expect(page.locator('main figure')).toHaveCount(2)
-  await move(page, 'generator', 'Add up')
-  await expect(well(page, 'Held')).toContainText('generator, added up')
+  await move(page, 'generator', 'Added up')
+  await expect(well(page, 'Put together')).toContainText('generator')
   await expect(page.getByRole('button', { name: 'Area', exact: true }), 'nothing is left to stack').toHaveCount(0)
-  await move(page, 'scenario', 'As colour')
+  await move(page, 'scenario', 'In colours')
   await expect(page.locator('main figure')).toHaveCount(1)
   await expect(page).toHaveURL(/color=scenario.*over.generator=sum/)
   await page.reload()
@@ -45,12 +45,12 @@ test('a quantity is found, and turned by moving its dimensions', async ({ page }
 
 test('a dimension is dragged from one place to another', async ({ page }) => {
   await page.goto('/#/explore?show=p&case=base&case=carbon_cap')
-  await well(page, 'Held').getByRole('button', { name: 'day' }).dragTo(well(page, 'Panels'))
+  await well(page, 'One at a time').getByRole('button', { name: 'day' }).dragTo(well(page, 'Panels'))
   await expect(well(page, 'Panels')).toContainText('day')
   await expect(page.locator('main figure')).toHaveCount(3)
-  await expect(well(page, 'Held'), 'the cases were the panels, so now one is held').toContainText('scenario base')
+  await expect(well(page, 'One at a time'), 'the cases were the panels, so now one is held').toContainText('scenario base')
   await page.getByRole('button', { name: 'carbon_cap', exact: true }).last().click()
-  await expect(well(page, 'Held')).toContainText('scenario carbon_cap')
+  await expect(well(page, 'One at a time')).toContainText('scenario carbon_cap')
 })
 
 test('a case keeps its colour when another goes', async ({ page }) => {
@@ -85,7 +85,7 @@ test('a tooltip names each case once', async ({ page }) => {
   const box = (await plot.boundingBox())!
   await page.mouse.move(box.x + box.width * 0.66, box.y + box.height / 2)
   const tooltip = page.getByRole('status', { name: /^year 2040/ })
-  await expect(tooltip, 'two cases, though their lines run on top of each other').toHaveAccessibleName(/^year 2040\s+carbon_cap: [\d,]+\s+base: [\d,]+$/)
+  await expect(tooltip, 'two cases, though their lines run on top of each other').toHaveAccessibleName(/^year 2040\s+carbon_cap: [\d,]+ t\s+base: [\d,]+ t$/)
 })
 
 test('levers are tried, compared, and kept as a scenario', async ({ page }) => {

@@ -7,7 +7,6 @@ import { CaseDialog, TryDialog } from './Case'
 import { Named, painted } from './chart'
 import { label, short } from './format'
 import { Mark } from './parts'
-import { go, link, said } from './place'
 import { kindOf, nameOf } from './view'
 import { figuresIn, useWorkspace, type Case } from './workspace'
 
@@ -110,17 +109,13 @@ function Entries({ title, entries, done }: { title: string; entries: Entry[]; do
 
 /** The dimensions, whose labels cut every chart of the explorer at once. */
 function Dimensions({ dimensions }: { dimensions: Dimension[] }) {
-  const { keep, setKeep, place, view } = useWorkspace()
-  const some = Object.values(keep).some((labels) => labels.length)
-  const all = () => {
-    const next = [...place.asked.keys()].filter((key) => key.startsWith('keep.')).reduce((asked, key) => said(asked, key, []), place.asked)
-    go(link('explore', '', next))
-  }
+  const { kept: { keep, range }, setKept, view } = useWorkspace()
+  const some = Object.values(keep).some((labels) => labels.length) || Object.keys(range).length > 0
   return (
     <section aria-label="Dimensions">
       <h2>
         Dimensions
-        {some && <button onClick={all}>Show all</button>}
+        {some && <button onClick={() => setKept({ keep: {}, range: {} })}>Show all</button>}
       </h2>
       {dimensions.map((dim) => {
         const labels = dim.labels.map(String)
@@ -128,12 +123,12 @@ function Dimensions({ dimensions }: { dimensions: Dimension[] }) {
         const listed = labels.length <= LISTED
         const kept = keep[dim.name] ?? []
         const toggled = (one: string) => (kept.includes(one) ? kept.filter((other) => other !== one) : [...kept, one])
-        const pick = (one: string) => setKeep(dim.name, toggled(one).length === labels.length ? [] : toggled(one))
+        const pick = (one: string) => setKept({ range, keep: { ...keep, [dim.name]: toggled(one).length === labels.length ? [] : toggled(one) } })
         return (
           <div key={dim.name}>
             <div className="item" title={dim.description}>
               <span className="grow">{dim.name}</span>
-              {!listed && <small>{labels.length} labels</small>}
+              {!listed && <small>{range[dim.name] ? range[dim.name]!.map((one) => label(one)).join(' to ') : `${labels.length.toLocaleString('en')} labels`}</small>}
             </div>
             {listed && (
               <div className="labels">

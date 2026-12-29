@@ -31,7 +31,7 @@ export function Model() {
           <Segment of={AS} on={as} pick={(one) => go(link('model', '', said(place.asked, 'as', [one])))} name="Show the model as" />
         </div>
       </div>
-      {error && <Problems error={error} />}
+      {error ? <Problems error={error} /> : !data && <p className="note">Reading the model…</p>}
       {data && !error && as === 'math' && (
         <Suspense fallback={<p className="note">Typesetting…</p>}>
           <Math markdown={data.markdown} />

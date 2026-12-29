@@ -1,20 +1,21 @@
 /** One entry of the model on screen: where each dimension goes, the chart, and what each case comes to. */
-import { lazy, Suspense, useState, type DragEvent } from 'react'
+import { lazy, Suspense, useMemo, useState, type DragEvent } from 'react'
 
-import { useDashboard, usePin, useProject, useSaveBoard, useTile, type Row, type Shown, type Table, type Tile } from './api'
+import { useDashboard, usePin, useProject, useSaveBoard, useTile, type Cell, type How, type Row, type Shown, type Table, type Tile } from './api'
 import { TileChart } from './chart'
 import { Grid, Pivot } from './DataTable'
-import { change, short } from './format'
-import { Menu, Pick, Problems, Segment } from './parts'
+import { change, label, short } from './format'
+import { Menu, Pick, Problems, Segment, Whole } from './parts'
 import { go, link } from './place'
-import { CHANNELS, kindOf, labels, marks, moved, nameOf, onBoard, tileOf, type Channel, type Drawn, type How, type Scope, type View } from './view'
+import { CHANNELS, closer, isLong, kindOf, labels, marks, moved, nameOf, onBoard, ranged, stepping, tileOf, type Channel, type Drawn, type Scope, type View } from './view'
 import { figuresIn, useWorkspace } from './workspace'
 
-/** KaTeX loads with the first maths that is shown. */
-const Tex = lazy(() => import('./Math').then(({ Tex }) => ({ default: Tex })))
+/** KaTeX loads with the first maths that is shown. Where it does not load, the maths is there as it is written. */
+const Tex = lazy(() => import('./Math').then(({ Tex }) => ({ default: Tex }), () => ({ default: ({ source }: { source: string }) => <pre>{source}</pre> })))
 
 const MARKS: Record<Drawn, string> = { area: 'Area', line: 'Line', bar: 'Bars', cells: 'Heat map', table: 'Table' }
 const WELLS: Record<Channel, string> = { x: 'Across', color: 'Colour', facet: 'Panels' }
+const HOWS: (readonly [How, string])[] = [['sum', 'Added up'], ['mean', 'Average'], ['max', 'Highest'], ['min', 'Lowest']]
 type Place = Channel | 'at' | How
 
 export function Explore() {
@@ -41,12 +42,18 @@ export function Unsolved() {
 }
 
 function Explorer({ scope, view }: { scope: Scope; view: View }) {
-  const { setView, setKeep } = useWorkspace()
+  const { setView, setKept } = useWorkspace()
   const { data, error, isPlaceholderData } = useTile(tileOf(view, scope))
   const { entry } = scope
   const price = kindOf(entry) === 'dual'
-  const only = (dim: string, one: string) => dim !== 'scenario' && setKeep(dim, scope.keep[dim]?.length === 1 && scope.keep[dim][0] === one ? [] : [one])
+  const only = (dim: string, one: string) => setKept({ range: scope.range, keep: { ...scope.keep, [dim]: scope.keep[dim]?.length === 1 && scope.keep[dim][0] === one ? [] : [one] } })
+  const alone = view.color && view.color !== 'scenario' && !stepping(view, scope, view.color).on
+  const zoom = (first: Cell, last: Cell) => {
+    const [next, kept] = closer(view, scope, view.x!, first, last)
+    setKept(kept, next)
+  }
   const held = Object.keys(view.at).filter((dim) => labels(scope, dim).length > 1)
+  const long = entry.dims.filter((dim) => (isLong(scope, dim) || dim in scope.range) && !(dim in view.at))
   return (
     <>
       <div className="head">
@@ -63,15 +70,18 @@ function Explorer({ scope, view }: { scope: Scope; view: View }) {
       {error ? (
         <Problems error={error} />
       ) : data ? (
-        <div className={isPlaceholderData ? 'waiting' : undefined}>
-          <Drawing shown={data} labels={data.labels} pick={view.color ? (one) => only(view.color!, one) : undefined} height={320} />
+        <Whole of={data} what="This chart" className={isPlaceholderData ? 'waiting' : undefined}>
+          <Drawing shown={data} labels={data.labels} pick={alone ? (one) => only(view.color!, one) : undefined} zoom={zoom} height={320} />
           <Alike shown={data} cases={scope.cases} />
-        </div>
+        </Whole>
       ) : (
         <p className="note">Reading the runs…</p>
       )}
-      {held.length > 0 && (
+      {held.length + long.length > 0 && (
         <div className="held">
+          {long.map((dim) => (
+            <Range key={dim} dim={dim} scope={scope} view={view} />
+          ))}
           {held.map((dim) => (
             <Pick key={dim} name={dim} of={labels(scope, dim)} on={view.at[dim]!} pick={(one, sliding) => setView({ ...view, at: { ...view.at, [dim]: one } }, sliding)} />
           ))}
@@ -82,11 +92,30 @@ function Explorer({ scope, view }: { scope: Scope; view: View }) {
   )
 }
 
-/** The rows of a tile as its chart or its table, or the problem it has. */
-export function Drawing({ shown, labels, pick, height, as = shown.mark }: { shown: Shown; labels: Record<string, Row[string][]>; pick?: (label: string) => void; height?: number; as?: string }) {
-  if ('problem' in shown) return <Problems error={shown.problem} />
-  if (as === 'table') return <Pivot tile={shown} table={shown} labels={labels} />
-  return <TileChart tile={shown} table={shown} labels={labels} pick={pick} height={height} />
+interface Drawable {
+  shown: Shown
+  labels: Record<string, Row[string][]>
+  pick?: (label: string) => void
+  zoom?: (first: Cell, last: Cell) => void
+  height?: number
+  as?: string
+}
+
+/** The rows of a tile as its chart or its table with, under it, what was done to them; or the problem it has. */
+export function Drawing({ shown, labels, pick, zoom, height, as = shown.mark }: Drawable) {
+  const tile = useMemo(() => ('problem' in shown ? shown : { ...shown, unit: shown.unit || (shown.measured ?? '') }), [shown])
+  if ('problem' in tile) return <Problems error={tile.problem} />
+  return (
+    <>
+      {as === 'table' ? <Pivot tile={tile} table={tile} labels={labels} /> : <TileChart tile={tile} table={tile} labels={labels} pick={pick} zoom={zoom} height={height} />}
+      {tile.said && <p className="note said">{tile.said}</p>}
+      {tile.mind?.map((one) => (
+        <p key={one} className="note mind">
+          {one}
+        </p>
+      ))}
+    </>
+  )
 }
 
 /** Say that cases have the very same numbers, whose lines would lie on each other. */
@@ -101,22 +130,66 @@ function Alike({ shown, cases }: { shown: Shown; cases: string[] }) {
 /** Each dimension as a chip on the place it has. A chip is dragged to another, or moved by its menu. */
 function Wells({ scope, view }: { scope: Scope; view: View }) {
   const { setView } = useWorkspace()
+  const usual = (dim: string) => scope.entry.usual[dim]?.how ?? 'mean'
   const put = (dim: string, to: Place) => setView(moved(view, dim, to, scope))
-  const held = [...Object.keys(view.at), ...Object.keys(view.over)]
-  const chip = (dim: string, text = dim) => <Chip key={dim} dim={dim} text={text} put={(to) => put(dim, to)} />
-  const said = (dim: string) => (view.over[dim] === 'sum' ? `${dim}, added up` : view.over[dim] === 'mean' ? `${dim}, averaged` : `${dim} ${view.at[dim]}`)
+  const together = scope.entry.dims.filter((dim) => dim in view.over && !CHANNELS.some((one) => view[one] === dim))
+  const chip = (dim: string, text = dim) => <Chip key={dim} dim={dim} text={text} scope={scope} view={view} put={(to) => put(dim, to)} />
   return (
     <div className="wells">
       {CHANNELS.map((channel) => (
         <Well key={channel} title={channel === 'color' && view.mark === 'cells' ? 'Down' : WELLS[channel]} drop={(dim) => put(dim, channel)}>
-          {view[channel] && chip(view[channel])}
+          {view[channel] && [chip(view[channel]), <Steps key="steps" dim={view[channel]} scope={scope} view={view} />]}
         </Well>
       ))}
-      <Well title="Held" drop={(dim) => put(dim, 'at')}>
-        {held.map((dim) => chip(dim, said(dim)))}
+      <Well title="Put together" drop={(dim) => dim !== 'scenario' && put(dim, usual(dim))}>
+        {together.map((dim) => (
+          <span key={dim} className="pair">
+            {chip(dim)}
+            <Choice name={`How ${dim} is put together`} of={HOWS} on={view.over[dim]!} pick={(how) => put(dim, how as How)} />
+          </span>
+        ))}
+      </Well>
+      <Well title="One at a time" drop={(dim) => put(dim, 'at')}>
+        {Object.entries(view.at).map(([dim, one]) => chip(dim, `${dim} ${label(one)}`))}
       </Well>
       <Segment of={marks(view, scope).map((mark) => [mark, MARKS[mark]] as const)} on={view.mark!} pick={(mark) => setView({ ...view, mark })} name="Draw as" />
     </div>
+  )
+}
+
+/** What a long scale on the chart is cut into, and what is drawn of each step. */
+function Steps({ dim, scope, view }: { dim: string; scope: Scope; view: View }) {
+  const { setView } = useWorkspace()
+  const { on, of, room } = stepping(view, scope, dim)
+  if (of.length === 0 || !(isLong(scope, dim) || on)) return null
+  const every = labels(scope, dim).length
+  const chosen = view.every[dim]
+  const step = (one: string) => (Number(one) ? `${one} ${dim}s` : one)
+  const fits = `${on ? `Each ${step(on.every)}` : 'All'}, as it fits`
+  const steps: Options = [['', fits], ['1', `All ${every.toLocaleString('en')}`, every > room], ...of.map((one) => [one.every, `Each ${step(one.every)}`, one.points > room] as const)]
+  const pick = (one: string) => {
+    const { [dim]: _, ...others } = view.every
+    setView({ ...view, every: one ? { ...others, [dim]: one } : others })
+  }
+  return (
+    <>
+      <Choice name={`Steps of ${dim}`} of={steps} on={chosen ?? ''} pick={pick} />
+      {on && <Choice name={`What is drawn of each step of ${dim}`} of={HOWS} on={view.over[dim] ?? 'mean'} pick={(how) => setView({ ...view, over: { ...view.over, [dim]: how as How } })} />}
+    </>
+  )
+}
+
+type Options = (readonly [value: string, words: string, tooMany?: boolean])[]
+function Choice({ name, of, on, pick }: { name: string; of: Options; on: string; pick: (one: string) => void }) {
+  return (
+    <select className="choice" aria-label={name} title={name} value={on} onChange={(event) => pick(event.target.value)}>
+      {of.map(([value, words, tooMany]) => (
+        <option key={value} value={value} disabled={tooMany}>
+          {words}
+          {tooMany && ', once you look closer'}
+        </option>
+      ))}
+    </select>
   )
 }
 
@@ -136,27 +209,76 @@ function Well({ title, drop, children }: { title: string; drop: (dim: string) =>
   )
 }
 
-function Chip({ dim, text, put }: { dim: string; text: string; put: (to: Place) => void }) {
-  const places: [Place, string][] = [
-    ['x', 'Across the chart'],
-    ['color', 'As colour'],
-    ['facet', 'One panel each'],
-    ['at', 'Hold one at a time'],
-    ...(dim === 'scenario' ? [] : ([['sum', 'Add up'], ['mean', 'Average']] as [Place, string][])),
-  ]
+/** A dimension, and the menu of what can be done with it. What its maths says of it is marked as usual. */
+function Chip({ dim, text, scope, view, put }: { dim: string; text: string; scope: Scope; view: View; put: (to: Place) => void }) {
+  const usual = scope.entry.usual[dim]
+  const down = view.mark === 'cells'
+  const now = CHANNELS.find((one) => view[one] === dim) ?? view.over[dim] ?? 'at'
+  const apart: [Place, string][] = [['x', 'Across the chart'], ['color', down ? 'Down the side' : 'In colours'], ['facet', 'A panel each']]
+  const item = ([to, words]: readonly [string, string, ...unknown[]], close: () => void) => (
+    <button key={to} aria-current={to === now || undefined} onClick={() => (close(), put(to as Place))}>
+      {words}
+      {to === usual?.how && <small>usual{usual.why && `: ${usual.why}`}</small>}
+    </button>
+  )
   return (
     <Menu button={text} className="chip" title="Drag it to another place, or click" draggable onDragStart={(event) => event.dataTransfer.setData('text/dimension', dim)}>
       {(close) => (
         <>
-          <p>Show {dim}</p>
-          {places.map(([to, words]) => (
-            <button key={to} onClick={() => (close(), put(to))}>
-              {words}
-            </button>
-          ))}
+          <p>Show each {dim}</p>
+          {apart.map((one) => item(one, close))}
+          {dim !== 'scenario' && (
+            <>
+              <p>One number for all of them</p>
+              {HOWS.map((one) => item(one, close))}
+            </>
+          )}
+          <p>One {dim} at a time</p>
+          {item(['at', 'Choose which'], close)}
         </>
       )}
     </Menu>
+  )
+}
+
+/** The part of a long scale that is looked at, by its first and its last label. */
+function Range({ dim, scope, view }: { dim: string; scope: Scope; view: View }) {
+  const { setKept } = useWorkspace()
+  const { kind, labels: all } = scope.dims[dim]!
+  const text = (one: string) => (kind === 'time' ? one.slice(0, 10) : one)
+  const [first, last] = [text(String(all[0])), text(String(all.at(-1)))]
+  const [from, to] = (scope.range[dim] ?? [first, last]).map(text) as [string, string]
+  const before = (a: string, b: string) => (kind === 'time' ? a < b : +a < +b)
+  const end = (name: string, on: string, pick: (one: string) => void) => <End key={name + on} name={`${dim}, ${name}`} kind={kind === 'time' ? 'date' : 'number'} on={on} first={first} last={last} pick={pick} />
+  const keep = (a: string, b: string) => setKept(ranged(scope, dim, a, b))
+  return (
+    <div className="pick" role="group" aria-label={`Part of ${dim}`}>
+      <span className="note">{dim}</span>
+      {end('from', from, (one) => keep(one, before(to, one) ? last : to))}
+      <span className="note">to</span>
+      {end('to', to, (one) => keep(before(one, from) ? first : from, one))}
+      {scope.range[dim] ? (
+        <button className="btn" onClick={() => keep(first, last)}>
+          Show all of it
+        </button>
+      ) : (
+        view.x === dim && (view.mark === 'line' || view.mark === 'area') && <span className="note hint">or drag over the chart</span>
+      )}
+    </div>
+  )
+}
+
+/** One end of a range. What is typed counts once it is on the scale, so that half a year is not a year. */
+function End({ name, kind, on, first, last, pick }: { name: string; kind: string; on: string; first: string; last: string; pick: (one: string) => void }) {
+  const [typed, setTyped] = useState(on)
+  const take = (input: HTMLInputElement) => input.value !== on && input.value !== '' && input.validity.valid && pick(input.value)
+  return (
+    <input
+      type={kind} aria-label={name} value={typed} min={first} max={last}
+      onChange={(event) => (setTyped(event.target.value), kind === 'date' && take(event.target))}
+      onBlur={(event) => take(event.target) || setTyped(on)}
+      onKeyDown={(event) => event.key === 'Enter' && take(event.currentTarget)}
+    /> // prettier-ignore
   )
 }
 
@@ -170,7 +292,7 @@ function Pinning({ scope, view }: { scope: Scope; view: View }) {
   const save = useSaveBoard()
   const title = scope.entry.description || nameOf(view.show)
   const tile = (filters: Parameters<typeof onBoard>[1], like?: Tile) =>
-    onBoard({ ...tileOf(view, scope, like?.title ?? sentence(title)), unit: like?.unit ?? '', description: like?.description ?? '' }, filters)
+    onBoard({ ...tileOf(view, scope, like?.title ?? sentence(title)), unit: scope.entry.unit === null ? (like?.unit ?? '') : '', description: like?.description ?? '' }, filters)
   const add = (name: string, index: number | null = null) =>
     pin.mutate({ name, at: index, of: (found) => tile(found.filters, index === null ? undefined : found.tiles[index]) }, { onSuccess: () => go(link('boards', name)) })
   const create = (words: string) => {
@@ -268,7 +390,7 @@ export function Details() {
     <>
       <h2>{nameOf(entry.table)}</h2>
       <p>{sentence(entry.description)}</p>
-      <p className="note">{entry.dims.length ? entry.dims.join(' × ') : 'one number a run'}</p>
+      <p className="note">{[entry.dims.length ? entry.dims.join(' × ') : 'one number a run', entry.unit && `in ${entry.unit}`].filter(Boolean).join(', ')}</p>
       {entry.scenarios.length > 0 && entry.scenarios.length < Object.keys(project?.scenarios ?? {}).length && <p className="note">Only {entry.scenarios.join(' and ')} {entry.scenarios.length === 1 ? 'has' : 'have'} it.</p>}
       {entry.tex && (
         <>

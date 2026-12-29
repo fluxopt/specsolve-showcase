@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { bare, drafts, useDashboard, useSaveBoard, useSolve, type Dashboard, type Draft, type Filter, type Shown } from './api'
 import { Drawing } from './Explore'
 import { label } from './format'
-import { Pick, Problems, Segment } from './parts'
+import { Pick, Problems, Segment, Whole } from './parts'
 import { go, link, said } from './place'
 import { keep as query } from './Sql'
 import { asked, nameOf, viewOf } from './view'
@@ -174,7 +174,7 @@ function TileCard({ tile, at, name, board, rename, earlier, later, remove }: Pla
       return
     }
     const found = viewOf(tile, board.filters)
-    go(link('explore', '', { ...asked(found.view, found.keep, found.cases.length ? found.cases : cases), from: `${name}:${at}` }))
+    go(link('explore', '', { ...asked(found.view, found.kept, found.cases.length ? found.cases : cases), from: `${name}:${at}` }))
   }
   return (
     <section className={wide ? 'tile wide' : 'tile'} aria-label={tile.title}>
@@ -197,7 +197,9 @@ function TileCard({ tile, at, name, board, rename, earlier, later, remove }: Pla
         </button>
       </header>
       {tile.description && <p className="note">{tile.description}</p>}
-      <Drawing shown={tile} labels={board.labels} as={as === 'table' ? 'table' : tile.mark} height={230} />
+      <Whole of={board} what="This tile">
+        <Drawing shown={tile} labels={board.labels} as={as === 'table' ? 'table' : tile.mark} height={230} />
+      </Whole>
     </section>
   )
 }
@@ -211,7 +213,7 @@ export function Stale() {
   return (
     <div className="notice">
       <span className="grow">
-        <b>{names.join(', ')}</b> changed since {names.length === 1 ? 'it was' : 'they were'} solved. The page draws the old run.
+        <b>{names.length > 3 ? `${names.length} cases` : names.join(', ')}</b> changed since {names.length === 1 ? 'it was' : 'they were'} solved. The page draws the old run.
       </span>
       <button className="btn" onClick={() => solve.mutate(names.map((scenario) => ({ scenario, levers: {} })))}>
         Solve again

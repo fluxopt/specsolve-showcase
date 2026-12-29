@@ -24,10 +24,11 @@ import { scaleOrdinal } from '@tanstack/charts/scales/ordinal'
 import { scalePoint } from '@tanstack/charts/scales/point'
 import { scaleUtc } from '@tanstack/charts/scales/time'
 import { tooltip } from '@tanstack/charts/tooltip'
-import { createContext, use, useMemo } from 'react'
+import { createContext, use, useMemo, useRef, useState, type PointerEvent } from 'react'
 
 import type { Cell, Labels, Row, Table, Tile } from './api'
 import { label, quantity, tick } from './format'
+import { moment } from './steps'
 
 const HUES = ['blue', 'orange', 'teal', 'yellow', 'pink', 'green', 'purple', 'red']
 const paint = (hue: string | undefined) => (hue ? `var(--${hue})` : 'var(--dim)')
@@ -52,16 +53,16 @@ const ramp = (t: number) =>
     : `color-mix(in oklab, var(--ramp-top) ${t * 200 - 100}%, var(--ramp-high))`
 
 const distinct = (rows: Row[], column: string | null) => [...new Set(column === null ? [] : rows.map((row) => row[column] ?? null))]
-const time = (value: Cell | undefined) => {
-  const written = String(value)
-  return new Date(/T[^Z+]*$/.test(written) ? `${written}Z` : written)
-}
+const time = (value: Cell | undefined) => new Date(moment(value))
 
 /** Every *n*th label, so that at most *most* are left to print. */
 const thinned = <T,>(labels: T[], most: number) => labels.filter((_, at) => at % Math.ceil(labels.length / most) === 0)
 
 /** Beside the largest number of a chart, one this small is what a solver leaves instead of a zero, and moves no axis. */
 const NOISE = 1e-6
+
+/** How many names fit along bars or down cells. Of more, the largest are drawn, and the table has the rest. */
+const NAMES = 40
 
 /** What every panel of one tile shares, so that a height or a shade means the same in each. */
 interface Frame {
@@ -74,6 +75,8 @@ interface Frame {
   sideways: boolean
   /** The labels along the axis, in order. */
   steps: Cell[]
+  /** How many names there are, where only the largest of them are drawn. */
+  of: number | null
   /** The labels down the side of cells, in order. */
   down: Cell[]
   low: number
@@ -93,10 +96,20 @@ const isBar = (tile: Tile) => tile.mark === 'bar' || tile.mark === 'grouped'
 const measure = (tile: Tile, columns: Table['columns']) =>
   tile.mark === 'cells' ? tile.color! : isBar(tile) && columns[tile.y!] !== 'number' ? tile.x! : tile.y!
 
-function framed(tile: Tile, columns: Table['columns'], rows: Row[], labels: Labels, named: Record<string, string> | undefined): Frame {
+/** The names of *column* that come to the most, the largest first, where there are more than fit; or `null`. */
+function largest(rows: Row[], column: string, value: string): Cell[] | null {
+  const sizes = new Map<Cell, number>()
+  for (const row of rows) sizes.set(row[column] ?? null, (sizes.get(row[column] ?? null) ?? 0) + Math.abs(row[value] as number))
+  return sizes.size > NAMES ? [...sizes].sort(([, a], [, b]) => b - a).slice(0, NAMES).map(([name]) => name) : null
+}
+
+function framed(tile: Tile, columns: Table['columns'], every: Row[], labels: Labels, named: Record<string, string> | undefined): { frame: Frame; rows: Row[] } {
   const sideways = isBar(tile) && columns[tile.y!] !== 'number'
   const value = measure(tile, columns)
   const along = sideways ? tile.y! : tile.x!
+  const names = tile.mark === 'cells' ? tile.y! : along
+  const cut = (isBar(tile) || tile.mark === 'cells') && columns[names] === 'text' ? largest(every, names, value) : null
+  const rows = cut ? every.filter((row) => cut.includes(row[names] ?? null)) : every
   const totals = new Map<string, number>()
   for (const row of rows) {
     const amount = row[value] as number
@@ -107,20 +120,22 @@ function framed(tile: Tile, columns: Table['columns'], rows: Row[], labels: Labe
   const [low, high] = [Math.min(0, ...totals.values()), Math.max(0, ...totals.values())]
   const noise = Math.max(high, -low) * NOISE
   const coloured = tile.color !== null && tile.mark !== 'cells'
-  const every = coloured ? (labels[tile.color!] ?? distinct(rows, tile.color)).map(String) : []
-  return {
+  const kinds = coloured ? (labels[tile.color!] ?? distinct(every, tile.color)).map(String) : []
+  const frame = {
     tile,
     columns,
     value,
     along,
     sideways,
-    steps: sideways ? distinct(rows, along) : ordered(rows, along, labels),
-    down: tile.mark === 'cells' ? ordered(rows, tile.y!, labels) : [],
+    steps: cut && names === along ? cut : sideways ? distinct(rows, along) : ordered(rows, along, labels),
+    of: cut ? distinct(every, names).length : null,
+    down: tile.mark !== 'cells' ? [] : (cut ?? ordered(rows, tile.y!, labels)),
     low: -low < noise ? 0 : low,
     high: high < noise ? 0 : high,
     kinds: coloured ? ordered(rows, tile.color!, labels) : [],
-    colour: coloured ? painted(every, named) : () => paint('blue'),
+    colour: coloured ? painted(kinds, named) : () => paint('blue'),
   }
+  return { frame, rows }
 }
 
 /** The labels of *column* that *rows* have, in the order the server gave, which it gives for all but a number or a time. */
@@ -132,7 +147,7 @@ function ordered(rows: Row[], column: string, labels: Labels): Cell[] {
 
 type Point = ChartPoint<Row, ChartValue, ChartValue>
 
-function define(frame: Frame, rows: Row[]) {
+function define(frame: Frame, rows: Row[], plot: Plot) {
   const { tile, columns, value, along, sideways, steps, down, kinds, low, high } = frame
   const amount = (row: Row) => row[value] as number
   const step = (row: Row) => String(row[along])
@@ -150,10 +165,10 @@ function define(frame: Frame, rows: Row[]) {
     const said = (some: number) => `${quantity(some + 0)} ${tile.unit}`.trimEnd()
     const together = stacked && shown.length > 1 ? [{ label: 'together', value: said(shown.reduce((sum, row) => sum + amount(row), 0)) }] : []
     return {
-      title: tile.mark === 'cells' ? `${heading(tile.x!, first)}, ${heading(tile.y!, first)}` : heading(along, first),
+      title: tile.mark === 'cells' ? `${heading(tile.x!, first, tile)}, ${heading(tile.y!, first, tile)}` : heading(along, first, tile),
       rows: [
         ...shown.map((datum) => ({
-          label: tile.mark === 'cells' || tile.color === null ? called : label(datum[tile.color]),
+          label: tile.mark === 'cells' || tile.color === null ? called : label(datum[tile.color], tile.every[tile.color]),
           value: said(amount(datum)),
           color: tile.mark === 'cells' ? ramp(share(frame, amount(datum))) : frame.colour(series(datum)),
         })),
@@ -170,11 +185,11 @@ function define(frame: Frame, rows: Row[]) {
     tooltip: { use: tooltip, content },
     svgAnimation: { duration: 250, easing: 'ease-in-out' as const },
   }
-  const band = (labels: Cell[], most: number) => ({
+  const band = (labels: Cell[], most: number, column = along) => ({
     scale: scaleBand<string>()
       .domain(labels.map(String))
       .padding(tile.mark === 'cells' ? 0 : 0.25),
-    axis: { ticks: { values: thinned(labels.map(String), most), format: (one: string) => label(one) } },
+    axis: { ticks: { values: thinned(labels.map(String), most), format: (one: string) => label(one, tile.every[column]) } },
   })
   const baseline = { stroke: 'var(--field)' }
   const gap = { stroke: 'var(--bg)', strokeWidth: 2 }
@@ -183,7 +198,7 @@ function define(frame: Frame, rows: Row[]) {
   if (tile.mark === 'cells')
     return defineChart({
       marks: [cell(rows, { x: step, y: (row) => String(row[tile.y!]), color: amount, key, inset: 1 })],
-      scales: { x: band(steps, 12), y: band(down, 24) },
+      scales: { x: band(steps, 12), y: band(down, 40, tile.y!) },
       ...common,
       color: { scale: shades(frame) },
     })
@@ -212,14 +227,15 @@ function define(frame: Frame, rows: Row[]) {
     })
 
   const lines = <X extends string | number | Date>(position: (row: Row) => X) => [
-    areaY(tile.mark === 'area' ? rows : [], { x: position, y: amount, color: series, key, fillOpacity: 0.9, stroke: 'var(--bg)', strokeWidth: 1.5 }),
+    areaY(tile.mark === 'area' ? rows : [], { x: position, y: amount, color: series, key, fillOpacity: 0.9, stroke: 'var(--bg)', strokeWidth: steps.length > 100 ? 0.5 : 1.5 }),
     lineY(tile.mark === 'line' ? rows : [], { x: position, y: amount, color: series, key, strokeWidth: 2 }),
     dot(tile.mark === 'line' && steps.length <= 12 ? rows : [], { x: position, y: amount, color: series, key, r: 4, ...gap }),
   ]
-  const rest = { focus: 'group-x', maxFocusDistance: Number.POSITIVE_INFINITY, ...common } as const
+  const probe = { id: 'plot', resolve: ({ chart }: { chart: Plot }) => ((plot.x = chart.x), (plot.width = chart.width), {}) }
+  const rest = { focus: 'group-x', maxFocusDistance: Number.POSITIVE_INFINITY, controls: [probe], ...common } as const
   const guides = [ruleY([0], baseline), crosshair({ x: { label: false }, y: false })]
   if (columns[along] === 'time')
-    return defineChart({ marks: [...lines((row) => time(row[along])), ...guides], scales: { x: { scale: scaleUtc }, y }, ...rest })
+    return defineChart({ marks: [...lines((row) => time(row[along])), ...guides], scales: { x: { scale: scaleUtc, axis: { ticks: { spacing: 60 } } }, y }, ...rest })
   if (columns[along] === 'number') {
     const x = { scale: scaleLinear, axis: { ticks: { values: thinned(steps as number[], 8), format: (one: number) => label(one) } } }
     return defineChart({ marks: [...lines((row) => row[along] as number), ...guides], scales: { x, y }, ...rest })
@@ -239,7 +255,14 @@ const shades = (frame: Frame): ConfiguredColorScaleLike<number, string> =>
   })
 
 /** A label with the name of its column where the label is a bare number, as `year 2045` and `winter`. */
-export const heading = (column: string, row: Row) => (typeof row[column] === 'number' ? `${column} ${label(row[column])}` : label(row[column]))
+export const heading = (column: string, row: Row, tile?: Tile) =>
+  (typeof row[column] === 'number' ? `${column} ` : '') + label(row[column], tile?.every[column])
+
+/** Where a chart has its plot, which it says as it is drawn. */
+interface Plot {
+  x: number
+  width: number
+}
 
 interface Charted {
   tile: Tile
@@ -248,24 +271,26 @@ interface Charted {
   height?: number
   /** What a click on a label of the legend does; a legend that nothing follows from is text. */
   pick?: (label: string) => void
+  /** What a drag over a scale does, given the first and the last step under it. */
+  zoom?: (first: Cell, last: Cell) => void
 }
 
 /** A tile's rows as its chart: one panel, or one per label of `facet`, every panel on the same scale. */
-export function TileChart({ tile: given, table, labels, height: tall, pick }: Charted) {
+export function TileChart({ tile: given, table, labels, height: tall, pick, zoom }: Charted) {
   const named = use(Named)
   const drawing = useMemo(() => {
     const tile = drawn(given)
-    const rows = table.rows.filter((row) => typeof row[measure(tile, table.columns)] === 'number')
-    const frame = framed(tile, table.columns, rows, labels, named[tile.color ?? ''])
+    const finite = table.rows.filter((row) => typeof row[measure(tile, table.columns)] === 'number')
+    const { frame, rows } = framed(tile, table.columns, finite, labels, named[tile.color ?? ''])
     const sorted = sort(rows, frame)
     const panels = tile.facet === null ? [null] : ordered(rows, tile.facet, labels)
     return {
       frame,
-      left: table.rows.length - rows.length,
-      panels: panels.map((panel) => ({
-        panel,
-        definition: define(frame, tile.facet === null ? sorted : sorted.filter((row) => row[tile.facet!] === panel)),
-      })),
+      left: table.rows.length - finite.length,
+      panels: panels.map((panel) => {
+        const plot: Plot = { x: 0, width: 0 }
+        return { panel, plot, definition: define(frame, tile.facet === null ? sorted : sorted.filter((row) => row[tile.facet!] === panel), plot) }
+      }),
     }
   }, [given, table, labels, named])
   const { frame, panels, left } = drawing
@@ -278,15 +303,47 @@ export function TileChart({ tile: given, table, labels, height: tall, pick }: Ch
     <>
       {tile.mark === 'cells' ? <Ramp frame={frame} /> : tile.color !== null ? <Legend frame={frame} pick={pick} /> : null}
       <div className="panels" style={{ '--n': wide } as React.CSSProperties}>
-        {panels.map(({ panel, definition }) => (
+        {panels.map(({ panel, plot, definition }) => (
           <figure key={String(panel)}>
-            {panel !== null && <figcaption>{heading(tile.facet!, { [tile.facet!]: panel })}</figcaption>}
-            <Chart definition={definition} height={height} ariaLabel={panel === null ? tile.title : `${tile.title}, ${label(panel)}`} />
+            {panel !== null && <figcaption>{heading(tile.facet!, { [tile.facet!]: panel }, tile)}</figcaption>}
+            <Zoom frame={frame} plot={plot} zoom={zoom}>
+              <Chart definition={definition} height={height} ariaLabel={panel === null ? tile.title : `${tile.title}, ${label(panel, tile.every[tile.facet!])}`} />
+            </Zoom>
           </figure>
         ))}
       </div>
+      {frame.of !== null && <p className="note">The {NAMES} largest of {frame.of} are drawn. The table has them all.</p>}
       {left > 0 && <p className="note">{left} rows have no finite number, and are in the table alone.</p>}
     </>
+  )
+}
+
+/** A chart over a scale, of which a drag takes a stretch. Touch has the dates under the chart for that. */
+function Zoom({ frame: { steps, columns, along, tile }, plot, zoom, children }: { frame: Frame; plot: Plot; zoom?: Charted['zoom']; children: React.ReactNode }) {
+  const [drag, setDrag] = useState<[number, number] | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  if (!zoom || !['line', 'area'].includes(tile.mark) || columns[along] === 'text' || steps.length < 3) return children
+  const at = (event: PointerEvent) => Math.min(Math.max(event.clientX - box.current!.getBoundingClientRect().left, plot.x), plot.x + plot.width)
+  const place = (one: Cell) => (columns[along] === 'time' ? moment(one) : Number(one))
+  const [first, last] = [place(steps[0]!), place(steps.at(-1)!)]
+  const down = (event: PointerEvent) => {
+    if (event.pointerType !== 'mouse' || event.button !== 0) return
+    event.preventDefault()
+    box.current!.setPointerCapture(event.pointerId)
+    setDrag([at(event), at(event)])
+  }
+  const up = () => {
+    setDrag(null)
+    if (!drag || Math.abs(drag[1] - drag[0]) < 6) return
+    const [from, to] = drag.toSorted((a, b) => a - b).map((x) => first + ((x - plot.x) / plot.width) * (last - first)) as [number, number]
+    const under = steps.filter((one) => place(one) >= from && place(one) <= to)
+    if (under.length > 1) zoom(under[0]!, under.at(-1)!)
+  }
+  return (
+    <div ref={box} className="zoom" onPointerDown={down} onPointerMove={(event) => drag && setDrag([drag[0], at(event)])} onPointerUp={up} onPointerCancel={() => setDrag(null)}>
+      {children}
+      {drag && <i style={{ left: Math.min(...drag), width: Math.abs(drag[1] - drag[0]) }} />}
+    </div>
   )
 }
 
@@ -304,22 +361,27 @@ function heightOf({ tile, sideways, steps, down, kinds }: Frame, panels: number,
   return panels > 1 ? Math.min(tall, panels > 3 ? 190 : 240) : tall
 }
 
+/** Which colour is which. The labels that no colour is left for come last, after one grey mark for them all. */
 function Legend({ frame: { tile, kinds, colour }, pick }: { frame: Frame; pick?: (label: string) => void }) {
+  const isGrey = (kind: Cell) => colour(String(kind)) === paint(undefined)
+  const greys = kinds.filter(isGrey)
   return (
     <ul className="legend" aria-label={tile.color!}>
-      {kinds.map((kind) => {
-        const swatch = <span className={tile.mark === 'line' ? 'dot line' : 'dot'} style={{ background: colour(String(kind)) }} />
+      {[...kinds.filter((kind) => !isGrey(kind)), ...greys].map((kind) => {
+        const swatch = (!isGrey(kind) || kind === greys[0]) && (
+          <span className={tile.mark === 'line' ? 'dot line' : 'dot'} style={{ background: colour(String(kind)) }} />
+        )
         return (
           <li key={String(kind)}>
             {pick ? (
-              <button title={`Show ${label(kind)} alone, or all again`} onClick={() => pick(String(kind))}>
+              <button title={`Show ${label(kind, tile.every[tile.color!])} alone, or all again`} onClick={() => pick(String(kind))}>
                 {swatch}
-                {label(kind)}
+                {label(kind, tile.every[tile.color!])}
               </button>
             ) : (
               <span>
                 {swatch}
-                {label(kind)}
+                {label(kind, tile.every[tile.color!])}
               </span>
             )}
           </li>

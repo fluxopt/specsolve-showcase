@@ -81,11 +81,11 @@ export function Pivot({ tile, table, labels }: { tile: Tile; table: Table; label
     <>
       {of(tile.facet).map((panel) => (
         <Fragment key={String(panel)}>
-          {tile.facet !== null && <h3>{heading(tile.facet, { [tile.facet]: panel })}</h3>}
-          <Grid head={[down ?? '', ...across.map((one) => (tile.x === null ? 'value' : label(one)))]} label={tile.title}>
+          {tile.facet !== null && <h3>{heading(tile.facet, { [tile.facet]: panel }, tile)}</h3>}
+          <Grid head={[down ?? '', ...across.map((one) => (tile.x === null ? 'value' : label(one, tile.every[tile.x])))]} label={tile.title}>
             {of(down).map((one) => (
               <tr key={String(one)}>
-                <th scope="row">{down === null ? '' : label(one)}</th>
+                <th scope="row">{down === null ? '' : label(one, tile.every[down])}</th>
                 {across.map((x) => (
                   <td key={String(x)}>{print(cells.get(JSON.stringify([panel, one, x])) ?? null)}</td>
                 ))}

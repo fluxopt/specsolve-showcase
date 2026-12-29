@@ -1,5 +1,6 @@
 /** What the server answers, and the hooks that ask it. `serve.py` is the other half of every type here. */
-import { keepPreviousData, QueryClient, useMutation, useQuery } from '@tanstack/react-query'
+import { QueryClient, useMutation, useQuery } from '@tanstack/react-query'
+import { useSyncExternalStore } from 'react'
 
 export type Cell = string | number | boolean | null
 export type Row = Record<string, Cell>
@@ -61,6 +62,10 @@ export interface Entry {
   file: string | null
   text: string | null
   scenarios: string[]
+  /** How it is put together over each dimension, and why, where its maths says so. */
+  usual: Record<string, { how: How; why: string }>
+  /** What it is in, where project.yaml says so. */
+  unit: string | null
 }
 export interface Dimension {
   name: string
@@ -68,8 +73,12 @@ export interface Dimension {
   swept: boolean
   description: string
   labels: Cell[]
+  /** The parameter that says how many each label stands for. */
+  stands: string | null
 }
 
+/** How labels are put together: added up, averaged, or the highest or lowest of them. */
+export type How = 'sum' | 'mean' | 'max' | 'min'
 export type Mark = 'table' | 'bar' | 'grouped' | 'line' | 'area' | 'cells'
 /** A tile as a dashboard file has it: of a view by its columns, or of an entry, whose value is the number drawn. */
 export interface Tile {
@@ -82,12 +91,15 @@ export interface Tile {
   color: string | null
   facet: string | null
   at: Record<string, Cell | Cell[]>
-  over: Record<string, 'sum' | 'mean'>
+  range: Record<string, [Cell, Cell]>
+  every: Record<string, string | number>
+  over: Record<string, How>
   unit: string
   description: string
 }
 export type Labels = Record<string, Cell[]>
-export type Shown = Tile & ({ problem: string } | Table)
+/** A tile with its rows and, of an entry, what was done to its numbers, what there is to mind in them, and what they are in. */
+export type Shown = Tile & ({ problem: string } | (Table & { said?: string; mind?: string[]; measured?: string }))
 export interface Filter {
   column: string
   pick: 'one' | 'many'
@@ -145,8 +157,33 @@ export type Asking = { run: string; solved: boolean } | { problems: string[] }
 /** The problems a project folder or a query has, one per line, as the command line would print them. */
 export class Refused extends Error {}
 
+/** Nothing came back. A change that was sent may not have been made, and a question is asked again. */
+export class Silent extends Error {
+  override message = 'The server does not answer. Try again once it is back.'
+}
+
+/** How long to wait before the server is asked again, in milliseconds. */
+const AGAIN = 2_000
+let silent = false
+const listeners = new Set<() => void>()
+const hear = (now: boolean) => {
+  if (now === silent) return
+  silent = now
+  for (const listener of listeners) listener()
+  if (silent) window.setTimeout(knock, AGAIN)
+  else void refresh()
+}
+const knock = () => void call('jobs').catch(() => silent && window.setTimeout(knock, AGAIN))
+/** Whether the server has stopped answering. It is asked until it does, and then everything is read again. */
+export const useSilent = () => useSyncExternalStore((listener) => (listeners.add(listener), () => listeners.delete(listener)), () => silent)
+
+/** What a server in front of this one answers while this one is away. */
+const AWAY = [502, 503, 504]
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/${path}`, init)
+  const response = await fetch(`/api/${path}`, init).catch(() => null)
+  hear(response === null || AWAY.includes(response.status))
+  if (response === null || silent) throw new Silent()
   if (response.ok) return (response.status === 204 ? undefined : await response.json()) as T
   const text = await response.text()
   let problems: string[] | undefined
@@ -165,7 +202,10 @@ const post = (body: unknown, method = 'POST'): RequestInit => ({
 })
 
 export const client = new QueryClient({
-  defaultOptions: { queries: { retry: (n, error) => !(error instanceof Refused) && n < 2 } },
+  defaultOptions: {
+    queries: { networkMode: 'always', retry: (n, error) => error instanceof Silent || (!(error instanceof Refused) && n < 2), retryDelay: (_, error) => (error instanceof Silent ? AGAIN : 300) },
+    mutations: { networkMode: 'always' },
+  },
 })
 
 export const useProject = () => useQuery({ queryKey: ['project'], queryFn: () => call<Project>('project') })
@@ -188,22 +228,29 @@ export const useEntries = () =>
   useQuery({ queryKey: ['entries'], queryFn: () => call<{ entries: Entry[]; dimensions: Dimension[] }>('entries') })
 export const useFigures = () => useQuery({ queryKey: ['figures'], queryFn: () => call<(Table & { note: string }) | null>('figures') })
 
-/** One tile over the runs, with *cases* naming the runs that `scenario` tells apart where it is not every scenario. */
+/**
+ * One tile over the runs, with *cases* naming the runs that `scenario` tells apart where it is not every scenario.
+ *
+ * Until it is there it is the tile before, where that is of the same entry: a chart never stands under another's name.
+ */
 export const useTile = (tile: Tile | null, cases: Record<string, string> | null = null) =>
   useQuery({
     queryKey: ['tile', tile, cases],
     queryFn: () => call<Shown & { labels: Labels }>('tile', post({ tile, cases })),
     enabled: tile !== null,
-    placeholderData: keepPreviousData,
+    placeholderData: (before) => (before && before.show === tile?.show ? before : undefined),
   })
 
 export const useChanges = (since: 'HEAD' | 'main') =>
   useQuery({ queryKey: ['changes', since], queryFn: () => call<Changes | null>(`changes?since=${since}`), staleTime: 20_000 })
 
 const dashboard = (name: string, chosen: URLSearchParams) => call<Dashboard>(`dashboards/${encodeURIComponent(name)}?${chosen}`)
-const FIELDS = ['title', 'view', 'show', 'mark', 'x', 'y', 'color', 'facet', 'at', 'over', 'unit', 'description'] as const
+const FIELDS = ['title', 'view', 'show', 'mark', 'x', 'y', 'color', 'facet', 'at', 'range', 'every', 'over', 'unit', 'description'] as const
 /** A tile as a file has it, without the rows it came with. */
 export const bare = (tile: Tile) => Object.fromEntries(FIELDS.map((field) => [field, tile[field]])) as unknown as Tile
+
+/** What follows a change, unless nothing came back: then everything is read again once the server answers. */
+const after = (then: () => Promise<unknown>) => (_: unknown, error: Error | null) => (error instanceof Silent ? undefined : then())
 
 /** Everything that a file or a finished solve may have changed is read again. */
 export const refresh = () => client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'jobs' })
@@ -214,7 +261,7 @@ const reread = (first: string) => {
 }
 
 export const useSaveBoard = () =>
-  useMutation({ mutationFn: ({ name, board }: { name: string; board: Board }) => save(name, board), onSettled: () => reread('dashboard') })
+  useMutation({ mutationFn: ({ name, board }: { name: string; board: Board }) => save(name, board), onSettled: after(() => reread('dashboard')) })
 const save = (name: string, board: Board) => call<{ digest: string }>(`dashboards/${name}`, post(board, 'PUT'))
 
 /** What was changed on a board and is not in its file yet: the title, and each tile by its place in the file. */
@@ -242,7 +289,7 @@ export const usePin = () =>
       const added = tiles.length > board.tiles.length ? [{ was: tiles.length - 1, title: tile.title }] : []
       drafts.set(name, { ...draft, digest, tiles: [...draft.tiles, ...added] })
     },
-    onSettled: () => reread('dashboard'),
+    onSettled: after(() => reread('dashboard')),
   })
 
 export const useSaveScenario = () =>
@@ -264,7 +311,6 @@ export const useCompare = (one: string, other: string) =>
     queryKey: ['compare', one, other],
     queryFn: () => call<Comparison>(`compare?${new URLSearchParams({ one, other })}`),
     enabled: one !== '' && other !== '',
-    placeholderData: keepPreviousData,
   })
 
 export const useModel = (scenario: string) =>
@@ -272,7 +318,6 @@ export const useModel = (scenario: string) =>
     queryKey: ['model', scenario],
     queryFn: () => call<Model>(`model/${encodeURIComponent(scenario)}`),
     enabled: scenario !== '',
-    placeholderData: keepPreviousData,
   })
 
 export type Answer = Table & { more: boolean; problem: string | null; labels: Labels }
@@ -283,11 +328,11 @@ export const useSolve = () =>
   useMutation({
     mutationFn: (asked: { scenario: string; levers: Record<string, Value> }[]) =>
       Promise.all(asked.map((one) => call<Job>('jobs', post(one)))),
-    onSettled: () => client.invalidateQueries({ queryKey: ['jobs'] }),
+    onSettled: after(() => client.invalidateQueries({ queryKey: ['jobs'] })),
   })
 
 export const useCancel = () =>
   useMutation({
     mutationFn: (job: number) => call<void>(`jobs/${job}`, { method: 'DELETE' }),
-    onSettled: () => client.invalidateQueries({ queryKey: ['jobs'] }),
+    onSettled: after(() => client.invalidateQueries({ queryKey: ['jobs'] })),
   })

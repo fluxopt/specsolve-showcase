@@ -1,7 +1,8 @@
 import { expect, test, type APIRequestContext } from '@playwright/test'
 
-import type { Dimension, Entry } from '../src/api'
-import { arranged, asked, CHANNELS, labels, marks, moved, settled, tileOf, viewIn, viewOf, type Scope, type View } from '../src/view'
+import type { Dimension, Entry, How } from '../src/api'
+import { moment } from '../src/steps'
+import { arranged, asked, CHANNELS, closer, labels, marks, moved, ranged, settled, stepping, tileOf, viewIn, viewOf, type Scope, type View } from '../src/view'
 import { params } from '../src/place'
 
 /** The same numbers on every run, so that a failure can be repeated. */
@@ -13,7 +14,11 @@ function random(seed: number) {
 }
 
 /** Where *dim* is in *view*, of all the places there are. */
-const placesOf = (view: View, dim: string) => [...CHANNELS.filter((one) => view[one] === dim), ...(dim in view.at ? ['at'] : []), ...(dim in view.over ? ['over'] : [])]
+const placesOf = (view: View, dim: string) => {
+  const drawn = CHANNELS.filter((one) => view[one] === dim)
+  return [...drawn, ...(dim in view.at ? ['at'] : []), ...(dim in view.over && !drawn.length ? ['over'] : [])]
+}
+const HOWS: How[] = ['sum', 'mean', 'max', 'min']
 const knownIn = ({ entry, cases }: Scope) => [...entry.dims, ...(cases.length > 1 ? ['scenario'] : [])]
 
 /** What is wrong with *view*, each in a sentence. It asserts nothing itself, because it is asked of thousands. */
@@ -40,19 +45,21 @@ async function wander(request: APIRequestContext): Promise<{ wrong: string[]; ti
   const wrong: string[] = []
   for (const entry of entries.filter(({ scenarios }) => scenarios.length === 0))
     for (const cases of [['base'], ['base', 'carbon_cap']]) {
-      const scope: Scope = { entry, dims, cases, keep: next(2) ? { generator: ['wind', 'gas'], year: ['2030'] } : {} }
+      const range: Scope['range'] = next(3) ? {} : { hour: ['6', '17'] }
+      const scope: Scope = { entry, dims, cases, range, keep: next(2) ? { generator: ['wind', 'gas'], year: ['2030'] } : {} }
       const known = knownIn(scope)
       let view = arranged(scope)
       const look = () => (wrong.push(...faults(view, scope)), tiles.add(JSON.stringify(tileOf(view, scope))))
       look()
       for (let step = 0; step < 30 && known.length; step++) {
-        const to = one(['x', 'color', 'facet', 'at', 'sum', 'mean'] as const)
+        const to = one(['x', 'color', 'facet', 'at', ...HOWS] as const)
         const dim = one(known)
-        if (dim === 'scenario' && (to === 'sum' || to === 'mean')) continue
+        const together = HOWS.some((how) => how === to)
+        if (dim === 'scenario' && together) continue
         const before = view
         view = moved(view, dim, to, scope)
         look()
-        const place = to === 'sum' || to === 'mean' ? 'over' : to
+        const place = together ? 'over' : to
         const others = known.some((other) => other !== dim && !(other in before.over))
         if (others && placesOf(view, dim)[0] !== place) wrong.push(`${dim} did not go to ${to} from ${JSON.stringify(before)}`)
         view = settled({ ...view, mark: one([view.mark, ...marks(view, scope)]) }, scope)
@@ -61,8 +68,8 @@ async function wander(request: APIRequestContext): Promise<{ wrong: string[]; ti
       const some = [null, 'scenario', 'nonsense', ...Object.keys(dims)]
       const any = () => ({ [one(Object.keys(dims))]: one(['2045', 'winter', 'gas', 'nonsense']) })
       for (let step = 0; step < 30; step++) {
-        const [mark, how] = [one([null, 'area', 'line', 'bar', 'cells', 'table'] as const), one(['sum', 'mean'] as const)]
-        view = settled({ show: entry.table, mark, x: one(some), color: one(some), facet: one(some), at: { ...any(), ...any() }, over: { [one(Object.keys(dims))]: how } }, scope)
+        const [mark, how] = [one([null, 'area', 'line', 'bar', 'cells', 'table'] as const), one(HOWS)]
+        view = settled({ show: entry.table, mark, x: one(some), color: one(some), facet: one(some), at: { ...any(), ...any() }, over: { [one(Object.keys(dims))]: how }, every: { [one(['hour', 'day', 'year'])]: one(['1', '2', '6', 'day', '5']) } }, scope)
         look()
       }
     }
@@ -86,19 +93,22 @@ for (const part of [0, 1, 2])
   })
 
 const DIMS: Record<string, Dimension> = {
-  year: { name: 'year', kind: 'number', swept: true, description: '', labels: [2030, 2045] },
-  generator: { name: 'generator', kind: 'text', swept: false, description: '', labels: ['solar', 'wind', 'gas'] },
-  hour: { name: 'hour', kind: 'number', swept: false, description: '', labels: Array.from({ length: 24 }, (_, at) => at) },
+  year: { name: 'year', kind: 'number', swept: true, description: '', labels: [2030, 2045], stands: null },
+  generator: { name: 'generator', kind: 'text', swept: false, description: '', labels: ['solar', 'wind', 'gas'], stands: null },
+  hour: { name: 'hour', kind: 'number', swept: false, description: '', labels: Array.from({ length: 24 }, (_, at) => at), stands: null },
+  snapshot: { name: 'snapshot', kind: 'time', swept: false, description: '', labels: Array.from({ length: 8760 }, (_, at) => new Date(Date.UTC(2030, 0, 1, at)).toISOString().slice(0, 19)), stands: 'hours' },
+  bus: { name: 'bus', kind: 'text', swept: false, description: '', labels: Array.from({ length: 30 }, (_, at) => `region ${at}`), stands: null },
 }
-const entryOf = (table: string, dims: string[]) => ({ table, dims, description: '', tex: null, uses: [], file: null, text: null, scenarios: [] }) as unknown as Entry
-const P: Scope = { entry: entryOf('primal.p', ['year', 'hour', 'generator']), dims: DIMS, cases: ['base', 'other'], keep: {} }
+const entryOf = (table: string, dims: string[], how: How | null = 'sum') =>
+  ({ table, dims, description: '', tex: null, uses: [], file: null, text: null, scenarios: [], unit: null, usual: how ? Object.fromEntries(dims.map((dim) => [dim, { how, why: '' }])) : {} }) as Entry
+const P: Scope = { entry: entryOf('primal.p', ['year', 'hour', 'generator']), dims: DIMS, cases: ['base', 'other'], keep: {}, range: {} }
 
 test('a quantity is first drawn over its longest scale, stacked by technology, a panel a case', () => {
-  expect(arranged(P)).toEqual({ show: 'primal.p', mark: 'area', x: 'hour', color: 'generator', facet: 'scenario', at: { year: '2045' }, over: {} })
+  expect(arranged(P)).toEqual({ show: 'primal.p', mark: 'area', x: 'hour', color: 'generator', facet: 'scenario', at: { year: '2045' }, over: {}, every: {} })
 })
 
 test('a price is first drawn with a line a case', () => {
-  const view = arranged({ ...P, entry: entryOf('dual.balance', ['year', 'hour']) })
+  const view = arranged({ ...P, entry: entryOf('dual.balance', ['year', 'hour'], 'mean') })
   expect([view.mark, view.x, view.color, view.facet]).toEqual(['line', 'hour', 'scenario', null])
 })
 
@@ -122,12 +132,86 @@ test('cases side by side are never stacked, because they do not add up', () => {
 })
 
 test('a view comes back from its address, and from the tile that a board has of it', () => {
-  for (const change of [arranged(P), moved(arranged(P), 'hour', 'sum', P), settled({ ...arranged(P), mark: 'cells' }, P)]) {
-    const back = viewIn(params(asked(change, { generator: ['wind', 'gas'] }, P.cases)))
-    expect(back).toEqual({ view: change, keep: { generator: ['wind', 'gas'] } })
-    const scope = { ...P, keep: { generator: ['wind', 'gas'] } }
+  const kept = { keep: { generator: ['wind', 'gas'] }, range: { hour: ['6', '17'] as [string, string] } }
+  const stepped = settled({ ...arranged(P), every: { hour: '6' }, over: { hour: 'max' } }, P)
+  for (const change of [arranged(P), moved(arranged(P), 'hour', 'sum', P), settled({ ...arranged(P), mark: 'cells' }, P), stepped]) {
+    const back = viewIn(params(asked(change, kept, P.cases)))
+    expect(back).toEqual({ view: change, kept })
+    const scope = { ...P, ...kept }
     const tile = viewOf(tileOf(change, scope), [])
     expect(settled({ ...tile.view, show: change.show }, scope)).toEqual(change)
-    expect([tile.cases, tile.keep]).toEqual([P.cases, scope.keep])
+    expect([tile.cases, tile.kept]).toEqual([P.cases, kept])
   }
+})
+
+const YEAR: Scope = { ...P, entry: entryOf('primal.p', ['snapshot', 'bus', 'generator']) }
+const every = (view: View, scope: Scope) => tileOf(view, scope).every
+
+test('a year of hours is first drawn by the day, with its regions added up', () => {
+  const view = arranged(YEAR)
+  expect([view.x, view.color, view.facet, view.over, view.at]).toEqual(['snapshot', 'generator', 'scenario', { bus: 'sum' }, {}])
+  expect(every(view, YEAR)).toEqual({ snapshot: 'day' })
+  expect(every(settled({ ...view, mark: 'bar' }, YEAR), YEAR), 'bars need more room').toEqual({ snapshot: 'week' })
+})
+
+test('what the maths does not say how to put together is held', () => {
+  const scope = { ...YEAR, entry: entryOf('source.avail', ['snapshot', 'bus', 'generator'], null) }
+  expect([arranged(scope).at, arranged(scope).over]).toEqual([{ bus: 'region 0' }, {}])
+})
+
+test('the steps get longer with everything else that is drawn, so that the server can draw them all', () => {
+  const cases = Array.from({ length: 20 }, (_, at) => `case ${at}`)
+  const scope = { ...YEAR, entry: entryOf('primal.p', ['snapshot', 'bus']), cases }
+  const view = settled({ ...arranged(scope), x: 'snapshot', color: 'bus', facet: 'scenario' }, scope)
+  expect(every(view, scope), '600 lines of 12 points').toEqual({ snapshot: 'month' })
+  expect(every(settled({ ...view, every: { snapshot: '1' } }, scope), scope), 'five million points are not asked for').toEqual({ snapshot: 'month' })
+})
+
+for (const [step, first, last, from, to] of [
+  ['day', '2030-06-01T00:00:00', '2030-06-07T00:00:00', '2030-06-01', '2030-06-07'],
+  ['week', '2030-06-03T00:00:00', '2030-06-10T00:00:00', '2030-06-03', '2030-06-16'],
+  ['month', '2030-01-01T00:00:00', '2030-02-01T00:00:00', '2030-01-01', '2030-02-28'],
+  ['quarter', '2030-04-01T00:00:00', '2030-07-01T00:00:00', '2030-04-01', '2030-09-30'],
+  ['week', '2029-12-31T00:00:00', '2030-01-07T00:00:00', '2030-01-01', '2030-01-13'],
+  ['week', '2030-12-23T00:00:00', '2030-12-30T00:00:00', '2030-12-23', '2030-12-31'],
+  ['1', '2030-06-01T05:00:00', '2030-06-01T21:00:00', '2030-06-01T05:00:00', '2030-06-01T21:00:00'],
+] as const)
+  test(`a closer look from ${first.slice(0, 10)} has the last ${step} whole`, () => {
+    const scope = step === '1' ? { ...YEAR, range: { snapshot: ['2030-06-01', '2030-06-03'] as [string, string] } } : YEAR
+    const view = settled({ ...arranged(scope), every: { snapshot: step } }, scope)
+    expect(stepping(view, scope, 'snapshot').on?.every ?? '1', 'the step that is looked at').toBe(step)
+    const [next, kept] = closer(view, scope, 'snapshot', first, last)
+    expect(kept.range).toEqual({ snapshot: [from, to] })
+    expect(next.every, 'the finest that fits the part').toEqual({})
+  })
+
+test('a range that is all of it is none', () => {
+  expect(ranged(YEAR, 'snapshot', '2030-01-01', '2030-12-31').range).toEqual({})
+  expect(ranged(YEAR, 'snapshot', '2030-01-01', '2030-12-30').range).toEqual({ snapshot: ['2030-01-01', '2030-12-30'] })
+  expect(ranged(YEAR, 'snapshot', '2031-01-01', '2031-02-01').range, 'and so is one that nothing is in').toEqual({})
+})
+
+test('peaks do not stack, because they are at other times', () => {
+  const view = settled({ ...arranged(YEAR), mark: 'area', every: { snapshot: 'day' }, over: { bus: 'sum', snapshot: 'max' } }, YEAR)
+  expect(view.mark).toBe('line')
+})
+
+test('a scale has the steps that are longer than from one label to the next, and a sweep has none', () => {
+  const view = arranged(YEAR)
+  expect(stepping(view, YEAR, 'snapshot').of.map((step) => step.every), 'an hour is a label').toEqual(['day', 'week', 'month', 'quarter'])
+  const many = { ...P, dims: { ...DIMS, year: { ...DIMS.year!, labels: Array.from({ length: 30 }, (_, at) => 2020 + at) } } }
+  expect(stepping(arranged(many), many, 'year').of, 'each year is a solve of its own').toEqual([])
+})
+
+test('a scale that is drawn label by label has nothing to put together', () => {
+  expect(settled({ ...arranged(P), over: { hour: 'max' } }, P).over).toEqual({})
+})
+
+test('a range of numbers is written as numbers', () => {
+  const scope: Scope = { ...P, range: { hour: ['6', '17'] } }
+  expect(tileOf(arranged(scope), scope).range).toEqual({ hour: [6, 17] })
+})
+
+test('a time without a zone is the time that is written', () => {
+  expect([moment('2030-06-01T05:00:00'), moment('2030-06-01')]).toEqual([Date.UTC(2030, 5, 1, 5), Date.UTC(2030, 5, 1)])
 })

@@ -51,10 +51,11 @@ It is then at <http://localhost:8000>. The cases and everything the model is mad
 of are on the left. Tick two cases, and every chart compares them.
 
 - **Explore** draws any input, decision, result or price of the spec, without SQL
-  and without a file. Each of its dimensions is a chip: drag it across the chart,
-  to colour, to one panel each, or hold it at one label, add it up or average it.
-  Beside the chart are the entry's maths, what it is made from, and for an input
-  the binding that made it.
+  and without a file. Each of its dimensions is a chip: show it across the chart,
+  in colours or in panels, put it together into one number, or look at one label
+  at a time. A line under the chart says what was done to the numbers. Beside it
+  are the entry's maths, what it is made from, and for an input the binding that
+  made it.
 - **Boards** are the dashboards of the project. *Add to board* puts the chart you
   are looking at on one. Rename, move and remove tiles there, then save.
 - **Review** puts what a change writes beside what it does: the files that differ
@@ -66,6 +67,14 @@ of are on the left. Tick two cases, and every chart compares them.
 *Try levers* solves a scenario with its levers moved. The answer joins the cases,
 and can be kept as a scenario file. The address of the page has all that is on
 screen, so a link shows somebody else the same view.
+
+A year of hours is drawn in steps that fit the screen, such as the average of each
+day, and the chart says which. Drag over a part of it to look closer, and the steps
+get finer.
+
+What breaks stays small. A tile that cannot be drawn says so in its own place, and
+the others stay. While the server is away the page says that too, keeps what is on
+screen, and reads everything again once the server is back.
 
 The page writes two things, `dashboards/<name>.yaml` and new files under
 `scenarios/`, and nothing else in the project. They are the files a person would
@@ -86,10 +95,11 @@ save dashboards and scenarios.
 ## The project folder
 
 [`projects/pathway`](projects/pathway) is the planner this repository already
-solves, as a folder:
+solves, as a folder. [`projects/regions`](projects/regions) is another model for the
+same tool, at real size: a year of 8,760 hours in ten regions with batteries.
 
 ```text
-project.yaml       the levers, the sweep, the solver, the key figures and colours
+project.yaml       the levers, the sweep, the solver, the weights and units, the key figures and colours
 model.yaml         the spec, in mathspec's language
 data/              raw tables, csv or parquet
 bindings/          one query per name the spec declares
@@ -159,8 +169,12 @@ tiles:
 
 - `show` takes a name as a query does: `p`, `emissions`, `dual.balance`. Its
   number is what is drawn, so a tile does not name it. Every dimension it has is
-  on a channel, held by `at: {day: winter}`, or put together by `over: {hour: sum}`.
-  One that is nowhere is refused, by name.
+  on a channel, held by `at: {day: winter}`, or put together by `over: {hour: sum}`,
+  which may also be `mean`, `max` or `min`. One that is nowhere is refused, by name.
+- `range: {snapshot: [2030-06-01, 2030-06-30]}` keeps a stretch of a scale, both ends
+  and all of the last day included. `every: {snapshot: day}` draws a scale in steps,
+  or `every: {hour: 6}` where its labels are numbers. A step is the average of what is
+  in it, unless `over` says otherwise.
 - `view` is a query under `views/`, for what one entry cannot say. The tile names
   the columns to draw.
 - `mark` is `table`, `bar`, `grouped`, `line`, `area` or `cells`. `bar` stacks
@@ -180,6 +194,34 @@ per scenario. The page puts them beside each case.
 `check` finds a dashboard that names an entry, a view or a column there is none of. What a
 chart looks like is the page's affair, so another front end can draw the same
 files from the same server. Its endpoints are listed at `/docs`.
+
+### What is put together, and how
+
+A total is only as good as what it counts. Two entries of `project.yaml` say what the
+spec does not:
+
+```yaml
+weights: {day: weight}             # a typical day stands for as many days as the parameter 'weight' says
+units: {hour: h, p: MW, weight: 1} # what a quantity is in, and what one label of a scale counts
+```
+
+- **Weights.** A sum or an average over `day` counts each day by its weight. An
+  expression that has the weight in its own maths is not counted by it again. A price
+  is divided by the weight, to be the price of one hour and not of 120.
+- **Order.** What is added up comes first, then averages, then the highest and the
+  lowest. So the peak of a region's output is the peak of its plants together, and not
+  the sum of peaks at different hours.
+- **Units.** Added up over hours, MW become MWh, and EUR/h become EUR. Regions beside
+  each other add up to more MW. Where `units` says too little, the number has no unit,
+  and a line says what is missing. Nothing is converted.
+- **Gaps.** A row that a parameter's data leaves to `missing:` counts as the model
+  counts it. A decision that does not exist somewhere is no zero: an average leaves it
+  out, and says so.
+- **What is usual.** The page reads from the maths what makes sense to add up. It
+  averages a price, a rate or a ratio, and the content of a battery over time. Another
+  choice is drawn as well, with a line that says why it is doubtful. Where the maths
+  says nothing, nothing is put together until you choose.
+- **Never.** Scenarios are alternatives, and are not added up.
 
 ### Where a calculation goes
 
@@ -227,20 +269,25 @@ names a column the model no longer has is found before anything is solved.
 
 - the bindings return the rows the solve job in [`../src`](../src/showcase/scenarios.py)
   builds in Python, for its four scenarios, and the spec is the same;
-- 47 mistakes in a project folder are each named by their file, before a solve;
+- 59 mistakes in a project folder are each named by their file, before a solve;
+- what a tile puts together is what a plain loop over the archive's rows makes of it,
+  for 240 tiles drawn at random over six kinds of entry;
 - the same question is one run, and another question is another;
 - a query cannot write, read outside `runs/`, or reach the network;
 - the server remembers no answer beyond a change of the files or the runs behind it;
 - requests at the same time do not read each other's answers, a cancelled solve
   leaves nothing behind, and a query that takes too long is stopped.
 
-`npm run test`, in `page/`, drives the built page in a browser, over a copy of the
-project in a repository of its own:
+`npm run test`, in `page/`, drives the built page in a browser, over a copy of each
+project:
 
 - levers are tried, compared and kept as a scenario; a chart goes on a new board,
   and the review shows the file; a changed scenario is beside what it was;
 - wherever a dimension is moved, every dimension is in one place, and the server
   draws a sample of 120 of the charts that this leads to;
+- a year of hours opens in steps, a drag looks closer, and what is on screen goes on a
+  board;
+- a broken answer takes its own tile alone, and the page gets over a server that is away;
 - no page logs an error, or is wider than a phone.
 
 ## Not here yet

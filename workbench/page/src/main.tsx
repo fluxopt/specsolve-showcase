@@ -4,13 +4,13 @@ import { createRoot } from 'react-dom/client'
 
 import '@fontsource-variable/instrument-sans'
 
-import { client, useChanges, useCheck, useJobs, waiting } from './api'
+import { client, useChanges, useCheck, useJobs, useSilent, waiting } from './api'
 import { Boards, Stale } from './Boards'
 import { Named } from './chart'
 import { Details, Explore } from './Explore'
 import { took } from './format'
 import { Model } from './Model'
-import { Problems } from './parts'
+import { Problems, Whole } from './parts'
 import { back, go, link, TABS, type Tab } from './place'
 import { Review } from './Review'
 import { Sql } from './Sql'
@@ -26,6 +26,7 @@ function App() {
   const [open, setOpen] = useState(false)
   const middle = useRef<HTMLElement>(null)
   const { tab, name } = place
+  const at = `${name}?${place.asked}`
   useEffect(() => {
     middle.current?.scrollTo(0, 0)
     document.title = [TABS[tab], project.name].join(' · ')
@@ -37,17 +38,23 @@ function App() {
       <Top find={find} setFind={(text) => (setFind(text), setOpen(text !== '' || open))} toggle={() => setOpen(!open)} open={open} done={done} />
       <div className={tab === 'explore' ? 'app' : 'app plainly'}>
         <aside id="left" className={open ? 'left open' : 'left'} aria-label="Cases and model">
-          <Tree find={find} done={done} />
+          <Whole of={find} what="The list of the model">
+            <Tree find={find} done={done} />
+          </Whole>
         </aside>
         <main className="middle" ref={middle}>
           <Tabs />
           <Checked />
           {(tab === 'explore' || tab === 'boards') && <Stale />}
-          <Page />
+          <Whole key={tab} of={at} what="This page">
+            <Page />
+          </Whole>
         </main>
         {tab === 'explore' && (
           <aside className="right" aria-label="Details">
-            <Details />
+            <Whole of={at} what="The description">
+              <Details />
+            </Whole>
           </aside>
         )}
       </div>
@@ -128,6 +135,17 @@ function Solving() {
   )
 }
 
+/** Says that the server has stopped answering, over whatever is on screen. */
+function Away() {
+  if (!useSilent()) return null
+  return (
+    <div className="away" role="status">
+      <span className="busy" aria-hidden="true" />
+      The server does not answer. What you see may be out of date, and changes are not saved. This page asks again until it is back.
+    </div>
+  )
+}
+
 /** What `workbench check` finds, on every tab, because a run of a broken project is about something else. */
 function Checked() {
   const { data } = useCheck()
@@ -139,9 +157,12 @@ if (!window.location.hash) go(link('explore'), true)
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={client}>
-      <WorkspaceProvider>
-        <App />
-      </WorkspaceProvider>
+      <Away />
+      <Whole of={null} what="The page" className="whole">
+        <WorkspaceProvider>
+          <App />
+        </WorkspaceProvider>
+      </Whole>
     </QueryClientProvider>
   </StrictMode>,
 )

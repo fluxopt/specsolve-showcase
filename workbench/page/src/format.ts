@@ -12,7 +12,11 @@ export const tick = (value: number) => (Math.abs(value) < 10_000 ? plain : compa
 
 /** A key figure, and how far another is from it. */
 export const short = (value: number) => (Math.abs(value) >= 10_000 ? compactFormat.format(value) : quantity(value))
-export const change = (from: number, to: number) => (from === 0 || from === to ? '' : `${to > from ? '+' : '−'}${Math.abs((to / from - 1) * 100).toFixed(1)}%`)
+export const change = (from: number, to: number) => {
+  if (from === 0 || from === to) return ''
+  const by = Math.abs((to / from - 1) * 100)
+  return by < 0.05 ? '±0%' : `${to > from ? '+' : '−'}${by.toFixed(1)}%`
+}
 
 /** As many decimals as tell apart values of this size. */
 const digits = (size: number) => (size >= 1000 ? 0 : size >= 10 ? 2 : size >= 1 ? 3 : 4)
@@ -23,10 +27,17 @@ const isNoise = (value: number) => Math.abs(value) < 1e-9
 export const quantity = (value: number) =>
   fixed[Number.isInteger(value) || isNoise(value) ? 0 : digits(Math.abs(value))]!.format(value)
 
-/** A label as a reader writes it: a year without a comma, and midnight as a date alone. */
-export function label(cell: Cell | Date | undefined): string {
+const month = new Intl.DateTimeFormat('en', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+
+/** A label as a reader writes it: a year without a comma, midnight as a date alone, and the first label of a step as the step. */
+export function label(cell: Cell | Date | undefined, every?: string | number): string {
   if (cell === null || cell === undefined) return '–'
   const text = cell instanceof Date ? cell.toISOString() : String(cell)
+  if (typeof every === 'number') return `${text}–${Number(text) + every - 1}`
+  if (every === 'week') return `week of ${text.slice(0, 10)}`
+  if (every === 'month') return month.format(new Date(`${text.slice(0, 10)}T00:00Z`))
+  if (every === 'quarter') return `Q${Math.ceil(Number(text.slice(5, 7)) / 3)} ${text.slice(0, 4)}`
+  if (every === 'year') return text.slice(0, 4)
   const time = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)/.exec(text)
   return time ? (time[2] === '00:00' ? time[1]! : `${time[1]} ${time[2]}`) : text
 }

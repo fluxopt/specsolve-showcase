@@ -8,7 +8,7 @@ import { heading } from './chart'
 import { change, short } from './format'
 import { Problems, Segment } from './parts'
 import { go, link, said } from './place'
-import { arranged, nameOf, tileOf } from './view'
+import { arranged, nameOf, settled, tileOf } from './view'
 import { useWorkspace } from './workspace'
 
 type Since = 'HEAD' | 'main' | 'cases'
@@ -156,9 +156,9 @@ interface Compared {
 }
 
 function Difference({ one, other, names, wide }: Compared) {
-  const { data, error, isPlaceholderData } = useCompare(one, other)
+  const { data, error } = useCompare(one, other)
   if (error) return <Problems error={error} />
-  if (!data || isPlaceholderData) return <p className="note">Comparing the two runs…</p>
+  if (!data) return <p className="note">Comparing the two runs…</p>
   if (data.runs[0] === data.runs[1]) return <p>Both ask the same question, so they are one run with one answer.</p>
   return (
     <div className={wide ? 'two' : undefined}>
@@ -225,10 +225,10 @@ function Answer({ data, names }: { data: Comparison; names: [string, string] }) 
 function Before({ moved, runs, names }: { moved: Moved; runs: [string, string]; names: [string, string] }) {
   const { entries, dims, to, known } = useWorkspace()
   const entry = entries.find((one) => one.table === moved.table)
-  const scope = entry && { entry, dims, cases: names, keep: {} }
-  const view = scope && arranged(scope)
-  const at = view && Object.fromEntries(Object.keys(view.at).map((dim) => [dim, dim in moved.at ? String(moved.at[dim]) : view.at[dim]!]))
-  const { data } = useTile(scope && view ? tileOf({ ...view, at: at! }, scope) : null, { [names[0]]: runs[0], [names[1]]: runs[1] })
+  const scope = entry && { entry, dims, cases: names, keep: {}, range: {} }
+  const at = Object.fromEntries(Object.entries(moved.at).map(([dim, one]) => [dim, String(one)]))
+  const view = scope && settled({ ...arranged(scope), at, over: {} }, scope)
+  const { data } = useTile(scope && view ? tileOf(view, scope) : null, { [names[0]]: runs[0], [names[1]]: runs[1] })
   if (!entry || !data) return null
   const cases = names.every((name) => known.some((one) => one.name === name)) ? names : undefined
   return (
@@ -236,7 +236,7 @@ function Before({ moved, runs, names }: { moved: Moved; runs: [string, string]; 
       <div className="head">
         <h3>
           {nameOf(entry.table)}, {entry.description}
-          {Object.entries(at!).map(([dim, one]) => <small key={dim}> {dim} {one}</small>)}
+          {Object.entries(view!.at).map(([dim, one]) => <small key={dim}> {dim} {one}</small>)}
         </h3>
         {cases && (
           <a className="btn" href={to(entry.table, cases)}>
