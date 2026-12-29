@@ -23,18 +23,18 @@ uv run workbench status                             # which scenarios a changed 
 `headline` prints one row per scenario:
 
 ```text
-| scenario    | cost        | first_emissions | last_emissions | last_carbon_price |
-|-------------|-------------|-----------------|----------------|-------------------|
-| cheap_solar | 42925401.08 | 35304.66        | 22450.31       | 0.00              |
-| no_new_gas  | 43585941.05 | 37461.49        | 17897.62       | 0.00              |
-| base        | 45056356.77 | 37461.49        | 21416.66       | 0.00              |
-| carbon_cap  | 46175566.23 | 37461.49        | 10000.00       | 217.27            |
-| high_demand | 55773099.82 | 37461.49        | 28109.66       | 0.00              |
+| scenario    | cost         | first_emissions | last_emissions | last_carbon_price |
+|-------------|--------------|-----------------|----------------|-------------------|
+| cheap_solar | 82747877.32  | 35304.66        | 22450.31       | 0.00              |
+| base        | 87618565.43  | 37461.49        | 21416.66       | 0.00              |
+| no_new_gas  | 87998207.63  | 37461.49        | 17897.62       | 0.00              |
+| carbon_cap  | 88737774.89  | 37461.49        | 10000.00       | 217.27            |
+| high_demand | 105128694.78 | 37461.49        | 28109.66       | 0.00              |
 ```
 
-Forbidding new gas costs less than `base` over the whole pathway. Each period is
-planned without knowing the next one, so what is cheapest in 2035 is not what is
-cheapest by 2045.
+`cost` counts a plant in every year it stands. The model's own `capex` counts it
+only in the year it is built, so a sum of the four objectives is no cost of the
+pathway: by that sum, forbidding new gas would look cheaper than `base`.
 
 ## The page
 

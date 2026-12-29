@@ -48,9 +48,20 @@ def test_the_views_answer_for_every_scenario(solved: tuple[Project, Path]):
     project, runs = solved
     headline = query(project, 'headline', runs=runs)
     assert sorted(headline['scenario']) == sorted(project.scenarios), 'one row per scenario'
-    solves = query(project, 'select scenario, sum(objective) as cost from solves join scenarios using (run) group by all',
-                   runs=runs)  # fmt: skip
-    joined = headline.join(solves, on='scenario', suffix='_solves')
-    assert (joined['cost'] - joined['cost_solves']).abs().max() < 1e-6, 'a join in the view repeats no solve'
     priced = headline.filter(pl.col('last_carbon_price') > 1e-6)['scenario'].to_list()
     assert priced == ['carbon_cap'], 'carbon has a price only where the cap binds'
+
+
+def test_a_plant_costs_its_annuity_in_every_year_it_stands(solved: tuple[Project, Path]):
+    """The view summed the objectives, which count a plant in the year it is built alone, so forbidding gas looked cheaper."""
+    project, runs = solved
+    rows = 'select scenario, year, sum(value) as {0} from scenarios join {0} using (run) group by all'
+    built, ran = (query(project, rows.format(name), runs=runs) for name in ('capex', 'opex'))
+    years = built['year'].unique()
+    standing = built.with_columns(years=pl.col('year').map_elements(lambda y: (years >= y).sum(), return_dtype=pl.Int64))
+    paid = standing.group_by('scenario').agg((pl.col('capex') * pl.col('years')).sum())
+    whole = dict(paid.join(ran.group_by('scenario').agg(pl.col('opex').sum()), on='scenario')
+                 .select('scenario', pl.col('capex') + pl.col('opex')).iter_rows())  # fmt: skip
+    cost = dict(query(project, 'headline', runs=runs).select('scenario', 'cost').iter_rows())
+    assert cost == pytest.approx(whole)
+    assert cost['no_new_gas'] > cost['base'], 'wind that replaces gas is paid for in every later year too'
